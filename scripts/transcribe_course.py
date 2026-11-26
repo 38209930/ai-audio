@@ -28,6 +28,19 @@ REQUIRED_MODEL_FILES = (
 _WINDOWS_DLL_DIRECTORY_HANDLES: list[object] = []
 
 
+def required_model_files(path: Path) -> tuple[str, ...]:
+    if path.name in {"faster-whisper-small", "faster-whisper-medium"} or (
+        path.name != "faster-whisper-large-v3" and (path / "vocabulary.txt").is_file()
+    ):
+        return ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
+    return REQUIRED_MODEL_FILES
+
+
+def missing_model_files(path: Path) -> list[str]:
+    return [name for name in required_model_files(path)
+            if not (path / name).is_file() or not (path / name).stat().st_size]
+
+
 @dataclass
 class TranscriptSegment:
     index: int
@@ -71,13 +84,13 @@ def looks_like_local_path(value: str) -> bool:
 def resolve_model_argument(model: str, allow_download: bool) -> str:
     if looks_like_local_path(model):
         model_path = Path(model).expanduser()
-        missing = [name for name in REQUIRED_MODEL_FILES if not (model_path / name).is_file()]
+        missing = missing_model_files(model_path)
         if missing:
             missing_text = ", ".join(missing)
             raise FileNotFoundError(
                 f"Local model directory is incomplete: {model_path}\n"
                 f"Missing files: {missing_text}\n"
-                "Download Systran/faster-whisper-large-v3 manually and keep all required files in this directory."
+                "Check the selected model directory and download the missing or empty files."
             )
         return str(model_path.resolve())
 
@@ -343,6 +356,24 @@ def process_video(
     analysis_dir = output_dir / "analysis"
     full_audio = audio_dir / "full.wav"
 
+    if progress:
+        progress("load_model", {"model": model, "device": device, "computeType": compute_type})
+    model_arg = resolve_model_argument(model, allow_download)
+    from faster_whisper import WhisperModel
+
+    try:
+        whisper_model = WhisperModel(model_arg, device=device, compute_type=compute_type)
+        if os.name == "nt" and whisper_model.model.device == "cuda":
+            # Model construction alone does not load all CUDA libraries. Run one decode before extracting long audio.
+            import numpy as np
+            probe, _ = whisper_model.transcribe(np.zeros(8000, dtype=np.float32), language="en",
+                                                beam_size=1, max_new_tokens=2, vad_filter=False)
+            list(probe)
+    except (RuntimeError, OSError, ValueError) as exc:
+        if device != "cpu":
+            raise RuntimeError(f"模型或 GPU 初始化失败，可改用 CPU / int8 重试。原始错误：{exc}") from exc
+        raise
+
     if not skip_audio:
         if progress:
             progress("extract_audio", {"target": str(full_audio)})
@@ -358,12 +389,6 @@ def process_video(
 
     validate_segment_lengths(segment_paths, segment_seconds)
 
-    if progress:
-        progress("load_model", {"model": model, "device": device, "computeType": compute_type})
-    model_arg = resolve_model_argument(model, allow_download)
-    from faster_whisper import WhisperModel
-
-    whisper_model = WhisperModel(model_arg, device=device, compute_type=compute_type)
     segments = transcribe_segments(
         model=whisper_model,
         audio_segments=segment_paths,

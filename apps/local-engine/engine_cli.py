@@ -26,7 +26,8 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from transcribe_course import (  # noqa: E402
     DEFAULT_MODEL,
-    REQUIRED_MODEL_FILES,
+    required_model_files,
+    missing_model_files,
     format_md_time,
     probe_duration,
     process_video,
@@ -74,13 +75,8 @@ def emit(payload: dict[str, Any]) -> None:
 
 
 def model_dir(args: argparse.Namespace) -> Path:
-    if args.model_dir:
-        return Path(args.model_dir).expanduser().resolve()
-    return (REPO_ROOT / DEFAULT_MODEL).resolve()
-
-
-def missing_model_files(path: Path) -> list[str]:
-    return [name for name in REQUIRED_MODEL_FILES if not (path / name).is_file()]
+    path = Path(args.model_dir).expanduser().resolve() if args.model_dir else (REPO_ROOT / DEFAULT_MODEL).parent
+    return path.parent if any(path.name == item["dir"] for item in MODEL_CATALOG) else path
 
 
 def catalog(args: argparse.Namespace) -> None:
@@ -88,13 +84,13 @@ def catalog(args: argparse.Namespace) -> None:
     emit(
         {
             "modelRoot": str(root),
-            "requiredFiles": list(REQUIRED_MODEL_FILES),
             "models": [
                 {
                     **item,
                     "mirrorUrl": f"{HF_MIRROR}/{item['repo']}/tree/main",
                     "originalUrl": f"{HF_ORIGINAL}/{item['repo']}",
                     "targetDir": str(root / item["dir"]),
+                    "requiredFiles": required_model_files(root / item["dir"]),
                     "missingFiles": missing_model_files(root / item["dir"]),
                 }
                 for item in MODEL_CATALOG
@@ -113,13 +109,14 @@ def model_status(args: argparse.Namespace) -> None:
             {
                 **item,
                 "targetDir": str(target),
+                "requiredFiles": required_model_files(target),
                 "ready": not missing,
                 "missingFiles": missing,
                 "mirrorUrl": f"{HF_MIRROR}/{item['repo']}/tree/main",
                 "originalUrl": f"{HF_ORIGINAL}/{item['repo']}",
             }
         )
-    emit({"modelRoot": str(root), "requiredFiles": list(REQUIRED_MODEL_FILES), "models": models})
+    emit({"modelRoot": str(root), "models": models})
 
 
 def download_model(args: argparse.Namespace) -> None:
@@ -134,6 +131,9 @@ def download_model(args: argparse.Namespace) -> None:
 
     root = model_dir(args)
     target = root / item["dir"]
+    if not missing_model_files(target):
+        emit({"event": "download_complete", "modelId": item["id"], "targetDir": str(target), "missingFiles": []})
+        return
     target.mkdir(parents=True, exist_ok=True)
     os.environ["HF_ENDPOINT"] = HF_MIRROR
     emit({"event": "download_start", "modelId": item["id"], "targetDir": str(target)})
@@ -141,9 +141,12 @@ def download_model(args: argparse.Namespace) -> None:
         repo_id=item["repo"],
         endpoint=HF_MIRROR,
         local_dir=target,
-        allow_patterns=list(REQUIRED_MODEL_FILES),
+        allow_patterns=list(required_model_files(target)),
         max_workers=4,
     )
+    missing = missing_model_files(target)
+    if missing:
+        raise RuntimeError(f"下载未完成：{target}，缺失或空文件：{', '.join(missing)}")
     emit(
         {
             "event": "download_complete",
@@ -187,7 +190,7 @@ def transcribe(args: argparse.Namespace) -> None:
         item = next((model for model in MODEL_CATALOG if model["id"] == args.model_id), None)
         if item is None:
             raise ValueError(f"未知模型：{args.model_id}")
-        selected_model = Path(args.model_dir).expanduser().resolve() / item["dir"]
+        selected_model = model_dir(args) / item["dir"]
     else:
         selected_model = Path(args.model)
 

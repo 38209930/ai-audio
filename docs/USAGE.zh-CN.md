@@ -136,15 +136,12 @@ models/faster-whisper-small/
 - small 镜像：https://hf-mirror.com/Systran/faster-whisper-small/tree/main
 - small 原始：https://huggingface.co/Systran/faster-whisper-small
 
-每个模型目录必须包含：
+三个模型都需要非空的 `config.json`、`model.bin` 和 `tokenizer.json`。除此之外：
 
-```text
-config.json
-model.bin
-preprocessor_config.json
-tokenizer.json
-vocabulary.json
-```
+- `large-v3` 需要 `preprocessor_config.json` 和 `vocabulary.json`。
+- `small`、`medium` 只需要再放入 `vocabulary.txt`，不需要下载或重命名 JSON 词表。
+
+已在旧版本下载模型时，可以选择原来的 `models` 父目录，也可以直接选择上表中对应的标准模型子目录，重新扫描后即可复用，无需复制到新便携包。
 
 如果软件内下载失败，可以手动下载以上文件到对应目录，然后在“模型管理”中点击“重新扫描”。
 

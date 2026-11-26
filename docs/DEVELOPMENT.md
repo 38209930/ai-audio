@@ -220,18 +220,18 @@ dist-portable/AI-Audio-Windows-Portable/
 1. 构建 React 前端。
 2. 构建 Tauri release 可执行文件。
 3. 准备 embedded Python runtime。
-4. 安装 `faster-whisper`、`huggingface_hub[cli]`。
+4. 安装固定版本的 faster-whisper、CTranslate2、Hugging Face Hub 及 NVIDIA 运行库。构建机可在 `downloads/cuda-wheels/` 放置匹配的 Windows wheel 供 pip 复用。
 5. 下载并复制 `ffmpeg.exe`、`ffprobe.exe`。
 6. 复制本地 engine 和转写脚本。
 7. 创建空的 `models/` 和 `output/` 目录。
 
-如需把 Windows CUDA/cuDNN DLL 一起放入便携包，可在构建时传入 DLL 压缩包地址：
+默认完整构建携带 cuBLAS、cuDNN 和 NVRTC，无需终端用户手动安装这三项。也可以改用自己的 DLL 压缩包：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_portable.ps1 -CudaDllZipUrl "<cuda-dll-zip-url>"
 ```
 
-脚本会把 `.dll` 文件复制到 `cuda/bin/`，客户端启动 engine 时会把该目录加入 DLL 搜索路径。若未提供该压缩包，GPU 模式仍依赖用户机器已有的 CUDA/cuDNN 运行库；CPU 模式不受影响。
+指定压缩包时，脚本会跳过 NVIDIA wheel 并把压缩包内的 DLL 复制到 `cuda/bin/`。两种方式都仍需要正常的 NVIDIA 显卡驱动。Windows CUDA 转写会在提取音频之前先做一次短样本解码；失败可改用 CPU / int8。
 
 如只验证目录复制和客户端构建，不下载 Python/ffmpeg，可运行：
 

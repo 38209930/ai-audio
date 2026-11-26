@@ -60,6 +60,7 @@ function Download-File([string]$Url, [string]$Target) {
 
 Write-Host "Building Tauri executable"
 npm --workspace apps/windows-client run tauri -- build --no-bundle
+if ($LASTEXITCODE -ne 0) { throw "Tauri build failed ($LASTEXITCODE)." }
 
 Initialize-PortableDirectory
 New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
@@ -94,7 +95,15 @@ if (-not $SkipRuntimeDownload) {
   Download-File "https://bootstrap.pypa.io/get-pip.py" $GetPip
   & (Join-Path $PythonDir "python.exe") $GetPip
   & (Join-Path $PythonDir "python.exe") -m pip install --upgrade pip
-  & (Join-Path $PythonDir "python.exe") -m pip install faster-whisper "huggingface_hub[cli]"
+  $EnginePackages = @("faster-whisper==1.2.1", "ctranslate2==4.7.1", "huggingface-hub==1.14.0")
+  if (-not $CudaDllZipUrl) {
+    $EnginePackages += @("nvidia-cublas-cu12==12.9.2.10", "nvidia-cudnn-cu12==9.24.0.43", "nvidia-cuda-nvrtc-cu12==12.9.86")
+  }
+  $WheelCache = Join-Path $RepoRoot "downloads\cuda-wheels"
+  $PipOptions = @()
+  if (Test-Path -LiteralPath $WheelCache) { $PipOptions += @("--find-links", $WheelCache) }
+  & (Join-Path $PythonDir "python.exe") -m pip install @PipOptions @EnginePackages
+  if ($LASTEXITCODE -ne 0) { throw "Portable engine dependency installation failed ($LASTEXITCODE)." }
 
   $FfmpegZip = Join-Path $CacheDir "ffmpeg-release-essentials.zip"
   $FfmpegExtract = Join-Path $CacheDir "ffmpeg"

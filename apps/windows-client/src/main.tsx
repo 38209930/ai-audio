@@ -22,13 +22,13 @@ type ModelItem = {
   targetDir: string;
   ready: boolean;
   missingFiles: string[];
+  requiredFiles: string[];
   mirrorUrl: string;
   originalUrl: string;
 };
 
 type ModelStatus = {
   modelRoot: string;
-  requiredFiles: string[];
   models: ModelItem[];
 };
 
@@ -146,7 +146,9 @@ function App() {
   }, []);
 
   async function refreshGpu() {
-    setGpu(await invoke<GpuStatus>("gpu_status"));
+    const status = await invoke<GpuStatus>("gpu_status");
+    setGpu(status);
+    if (!status.available) setSettings((current) => ({ ...current, device: "cpu", computeType: "int8" }));
   }
 
   async function refreshModels(modelDir = settings.modelDir) {
@@ -226,13 +228,14 @@ function App() {
     setSettings((current) => ({
       ...current,
       segmentSeconds: enabled ? 300 : 600,
-      computeType: enabled ? "int8_float16" : "float16",
+      computeType: current.device === "cpu" ? "int8" : enabled ? "int8_float16" : "float16",
     }));
   }
 
   function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
     setSettings((current) => {
       const next = { ...current, [key]: value };
+      if (key === "device" && value === "cpu") next.computeType = "int8";
       if (key === "modelId") {
         localStorage.setItem("ai-audio-model-id", String(value));
       }
@@ -494,6 +497,7 @@ function Models({
             <p><strong>建议硬件：</strong>{model.hardware}</p>
             <p><strong>预计体积：</strong>{model.size}</p>
             <p><strong>目标目录：</strong>{model.targetDir}</p>
+            <p><strong>必需文件：</strong>{model.requiredFiles.join(", ")}</p>
             {model.ready ? (
               <p className="status success">模型已就绪</p>
             ) : (
@@ -512,7 +516,6 @@ function Models({
       <div className="settings-panel">
         <h2>手动下载说明</h2>
         <p>进入模型下载页，把必需文件放到对应模型目录中，然后点击“重新扫描”。</p>
-        <code>config.json, model.bin, preprocessor_config.json, tokenizer.json, vocabulary.json</code>
       </div>
     </section>
   );
