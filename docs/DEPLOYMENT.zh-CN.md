@@ -200,6 +200,8 @@ curl -k -fsS --resolve <API_DOMAIN>:443:127.0.0.1 https://<API_DOMAIN>/health
 
 ## 8. 验收测试
 
+以下 smoke test 不只是只读检查：它使用固定设备 ID 发起游客登录，可能新增或更新 MySQL 记录，并创建验证码和限流等 Redis 状态。执行前请确认目标环境及写入范围已获授权；只需检查存活和依赖状态时可单独请求 `/health`。
+
 本机容器 API：
 
 ```bash

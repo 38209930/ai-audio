@@ -1,18 +1,18 @@
-# Database
+# 数据库迁移
 
-MySQL migrations for the commercial cloud API.
+`db/migrations/` 包含云端 API 使用的 MySQL 迁移。迁移会修改目标数据库；执行前确认环境、连接、权限、备份和写入授权。
 
-## Apply
+## 迁移顺序
 
-```bash
-mysql -u root -p ai_audio < db/migrations/001_base_schema.sql
-mysql -u root -p ai_audio < db/migrations/002_seed_model_catalog.sql
-```
+1. `001_base_schema.sql`：基础表结构。
+2. `002_seed_model_catalog.sql`：模型目录种子数据。
+3. `003_seed_app_versions.sql`：版本信息种子数据。
+4. `004_guest_trials.sql`：游客试用表。
 
-## Privacy Requirements
+阿里云部署脚本 `deploy/aliyun/apply-migrations.sh` 按此顺序执行，并从人工准备的 `deploy/aliyun/.env` 读取目标连接。具体准备和操作见[部署文档](../docs/DEPLOYMENT.zh-CN.md#4-mysql-初始化)；不要将环境文件或凭据提交到仓库。
 
-- Use hashes for lookup fields.
-- Use masked fields for admin display.
-- Encrypt original phone/IP only if operationally required.
-- Never store user LLM API keys in MySQL.
+新增迁移应使用新编号。已在目标环境执行过的迁移不要直接改写；执行前核对迁移内容和目标环境状态。
 
+## 数据边界
+
+服务端使用哈希和掩码字段处理部分身份信息；日志及代理层仍需单独核查。本地视频、音频、字幕和生成文档不由本地转写流程写入该数据库。

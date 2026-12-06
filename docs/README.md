@@ -1,37 +1,38 @@
 # AI Audio 文档中心
 
-本目录收录 AI Audio 的使用、开发、部署和产品规划文档。建议按角色阅读对应文档。
+本索引是仓库文档入口。先选择使用场景；涉及当前行为时，以源码和实际运行结果为准。产品规划描述的是目标，不代表相应功能已经交付。
 
-## 用户文档
+## 使用 AI Audio
 
-- [使用说明书](USAGE.zh-CN.md)：面向最终用户，说明视频格式、时长建议、模型准备、本地 Web UI、CLI 使用、输出文件和常见问题。
+- [使用说明书](USAGE.zh-CN.md)：Windows 便携版、模型准备、转写参数、图文教程、Web UI、命令行和常见问题。
+- [新视频处理流程](../VIDEO_TRANSCRIPTION_WORKFLOW.md)：兼容旧链接的简要入口。
+- [项目 README](../README.md)：项目概览和快速开始。
 
-## 开发文档
+## 开发和维护
 
-- [开发文档](DEVELOPMENT.md)：面向开发者，说明项目结构、本地开发环境、转写流水线、云端 API、Windows 客户端、数据库迁移和验证方式。
-- [API 契约](product/API_CONTRACT.md)：说明云端接口、请求响应格式、错误码和游客试用、验证码、短信登录等接口。
-- [产品架构](product/ARCHITECTURE.md)：说明 Windows 客户端、本地引擎、云端 API、MySQL、Redis、模型管理之间的边界。
-- [分阶段实施计划](product/IMPLEMENTATION_PLAN.md)：说明从技术底座到 Windows 正式版、字幕翻译和 macOS DMG 的版本迭代路线。
+- [开发文档](DEVELOPMENT.md)：开发环境、转写流程、客户端构建、云端服务和验证命令。
+- [当前架构与边界](product/ARCHITECTURE.md)：已实现的本地调用链、文件和网络边界，以及尚未实现的规划。
+- [本地引擎说明](../apps/local-engine/README.md)：引擎子命令、客户端通信方式和输出约定。
+- [Windows 客户端说明](../apps/windows-client/README.md)：Tauri 开发、便携包构建和运行要求。
+- [云端 API 契约](product/API_CONTRACT.md)：响应结构、各接口和已知实现限制。
+- [OpenResty 服务说明](../services/openresty-api/README.md)：服务路由、本地 Docker 栈和环境变量类别。
+- [数据库说明](../db/README.md)：迁移顺序与数据边界。
+- [贡献指南](../CONTRIBUTING.md)：贡献与开发协作约定。
 
-## 部署文档
+## 部署和验证
 
-- [部署文档](DEPLOYMENT.zh-CN.md)：面向运维和部署人员，说明阿里云 ECS、MySQL、Redis、OpenResty API、HTTPS、迁移、重启和验收流程。
-- [阿里云部署脚本说明](../deploy/aliyun/README.md)：说明 `deploy/aliyun` 目录中的 `.env` 模板、Docker Compose、Nginx 模板、迁移脚本、重启脚本和 smoke test。
+- [部署文档](DEPLOYMENT.zh-CN.md)：ECS、MySQL、Redis、HTTPS 和运维流程；其中的服务器路径和域名是部署示例，须按目标环境确认。
+- [阿里云脚本说明](../deploy/aliyun/README.md)：部署脚本、Nginx 模板和环境变量模板。
+- [云端接口冒烟测试](../tests/cloud/README.md)：测试范围及验证码人工验证方式。脚本会产生游客记录和验证码状态，运行前须确认目标环境。
 
-## 推荐阅读顺序
+## 产品规划和约束
 
-最终用户：
+以下文档记录产品目标、历史阶段和设计约束，不作为当前功能验收证明：
 
-1. [使用说明书](USAGE.zh-CN.md)
+- [实施计划](product/IMPLEMENTATION_PLAN.md)
+- [版本交付清单](product/VERSIONED_DELIVERABLES.md)
+- [模型策略](product/MODEL_POLICY.md)
+- [硬件与耗时估计](product/HARDWARE_ESTIMATES.md)
+- [安全与隐私规划](product/SECURITY_PRIVACY.md)
 
-开发者：
-
-1. [开发文档](DEVELOPMENT.md)
-2. [API 契约](product/API_CONTRACT.md)
-3. [产品架构](product/ARCHITECTURE.md)
-
-部署人员：
-
-1. [部署文档](DEPLOYMENT.zh-CN.md)
-2. [阿里云部署脚本说明](../deploy/aliyun/README.md)
-
+推荐阅读顺序：用户先看使用说明；开发者依次阅读当前架构、开发文档和相关组件说明；部署人员先核对部署文档、环境配置和脚本的实际目标。

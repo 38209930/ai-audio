@@ -8,10 +8,10 @@
 
 - [README.md](README.md)
 
-核心流程：
+Windows 便携版核心流程：
 
-1. 启动本地 Web UI。
-2. 检查或下载 faster-whisper 模型。
-3. 上传单个课程视频。
+1. 启动 Windows 便携客户端。
+2. 在模型管理中准备并选择 faster-whisper 模型。
+3. 选择单个课程视频。
 4. 使用默认参数或稳定模式开始转写。
-5. 下载 SRT 字幕、Markdown 时间轴文稿、详细教程和实施方案。
+5. 打开输出目录，查看 SRT 字幕、Markdown 时间轴文稿、图文教程及实施方案。分享教程时一并保留 `analysis/images/`；可选 Web UI 提供教程 ZIP 下载。

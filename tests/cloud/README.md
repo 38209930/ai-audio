@@ -1,18 +1,11 @@
-# Cloud API Smoke Tests
+# 云端 API 冒烟测试
 
-Run basic checks against a local or ECS API endpoint:
+`deploy/aliyun/smoke-test.sh` 检查健康状态、模型目录、版本、游客登录和验证码 challenge。它会使用固定的 `smoke-device`，可能新增或更新游客数据库记录，并写入 Redis 验证码及限流状态。只在确认目标环境和写入范围已获授权后运行：
 
 ```bash
 bash deploy/aliyun/smoke-test.sh http://127.0.0.1:8080
-bash deploy/aliyun/smoke-test.sh https://api.example.com
 ```
 
-The smoke test now checks guest login with a fixed `smoke-device`. If that device is manually expired in the database, use a different device ID for the smoke request.
+HTTP 成功并不代表所有依赖正常；还需检查 `/health` 中的 `status`、MySQL 和 Redis 状态。固定测试设备的试用若已过期，脚本中的游客请求会失败；不要为让测试通过而擅自修改数据库。
 
-Captcha verification cannot be fully automated without reading the returned image and submitting coordinates. For manual testing:
-
-1. Call `/v1/captcha/challenge`.
-2. Display `imageBase64` in a browser.
-3. Submit ordered click coordinates to `/v1/captcha/verify`.
-4. Use the returned `captchaToken` in `/v1/auth/sms/send`.
-5. With `SMS_DRY_RUN=true`, use `devCode` from the send response to call `/v1/auth/sms/login`.
+完整的验证码和短信登录需要人工测试：先请求 `/v1/captcha/challenge`，展示返回的 `imageBase64`，将顺序点击坐标提交到 `/v1/captcha/verify`，再使用 `captchaToken` 请求短信发送。`SMS_DRY_RUN=true` 时返回的 `devCode` 仅供封闭测试；真实短信涉及外部发送，应另行确认授权。接口详情见[API 契约](../../docs/product/API_CONTRACT.md)。

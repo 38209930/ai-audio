@@ -1,76 +1,38 @@
-# Architecture
+# AI Audio 当前架构与边界
 
-## Components
+本文描述仓库中的实现和组件关系。版本目标见[实施计划](IMPLEMENTATION_PLAN.md)；计划中的功能不等于已在客户端接通或完成验收。
 
-```text
-apps/windows-client       Tauri + React desktop client
-apps/local-engine         Local Python engine wrapper around current transcription pipeline
-services/openresty-api    OpenResty/Lua cloud API
-db/migrations             MySQL schema migrations
-scripts                   Existing local Gradio and CLI tooling
-```
+## 组件
 
-## Runtime Flow
+| 组件 | 路径 | 当前职责 |
+| --- | --- | --- |
+| Windows 客户端 | `apps/windows-client/` | React 界面和 Tauri 命令；选择视频、管理本地模型、设置参数、展示结果 |
+| 本地引擎 | `apps/local-engine/engine_cli.py` | 为客户端提供模型管理、媒体检查、GPU 检查和转写命令 |
+| 转写流水线 | `scripts/transcribe_course.py` | 调用 ffmpeg 和 faster-whisper，生成字幕、文稿、图文教程及实施方案 |
+| Web UI | `scripts/app.py` | 可选 Gradio 入口，保存上传文件并调用同一转写流水线 |
+| 云端 API | `services/openresty-api/` | OpenResty/Lua 的游客、短信、验证码、模型目录、版本和设备接口 |
+| 数据存储 | `db/migrations/` | 云端 MySQL 表和种子数据；Redis 保存验证码和限流等短期状态 |
 
-1. User launches the Windows client.
-2. Client checks login token.
-3. If unauthenticated, client performs phone login through OpenResty API.
-4. User configures ASR models in Settings > Model Management.
-5. User selects a video file. The UI shows filename, size, format, and duration only.
-6. Client invokes local engine.
-7. Local engine extracts audio, chunks it, transcribes it, and writes outputs.
-8. If solution model is configured, client calls the user's configured LLM API locally and writes `solution.md`.
-9. Client opens the output directory.
+## 本地运行流程
 
-## Privacy Boundary
+1. 便携客户端从本地模型目录检查 ASR 模型，用户选择就绪模型和视频。
+2. React 通过 Tauri 命令启动本地 Python engine。便携包优先使用自身的 Python、engine、ffmpeg；开发模式可回退到仓库脚本和系统工具。
+3. 引擎调用转写流水线：加载模型，提取 16 kHz 单声道音频，按不超过 600 秒切片，转写并把分段时间偏移合并到全局时间轴。
+4. 流水线写入 SRT、时间轴文稿、图文教程及实施方案。图文教程从原视频按字幕时间抽帧；截图失败时保留时间提示，未识别到字幕时退回文本教程。
+5. 客户端展示结果路径，用户可点击打开输出目录。Web UI 使用同一流水线，并将教程 Markdown 和引用的图片打包供下载。
 
-Cloud receives:
+图文教程和实施方案是基于字幕及规则生成的草稿，需要人工核对；其截图不保证就是每个操作的关键画面。输出路径和重复运行的注意事项见[使用说明](../USAGE.zh-CN.md#7-输出文件说明)。
 
-- Phone login requests
-- Captcha events
-- SMS code events
-- Client device metadata
-- Version checks
-- Model catalog requests
+## 本地与云端的边界
 
-Cloud does not receive:
+- 当前 Windows 便携客户端本地免登录使用；仓库虽有云端认证接口，当前转写流程不依赖登录或游客 token。
+- 视频、抽取音频、截图、字幕和文稿由本地流水线处理并写入本地。Web UI 会另存上传的视频；模型下载需要连接外部模型站点。
+- 云端 API 实现了游客登录、短信登录、验证码、模型目录、版本和设备上报等路由，但不能据此认定这些能力都已接入便携客户端。短信发送取决于运行配置；`/v1/auth/refresh` 当前返回 `NOT_IMPLEMENTED`。
+- 便携客户端使用引擎内置的本地模型清单；云端目录由数据库或服务端备用清单提供，两者是不同来源。
+- 当前界面将所选模型及模型目录存于浏览器本地存储；转写产物和媒体文件保存在对应本地目录。
 
-- User videos
-- Extracted audio
-- Transcripts
-- Generated documents
-- User LLM API keys
+云端数据库中的部分身份字段使用哈希和掩码；日志、代理层和部署配置也需单独核实。服务端当前配置启用了 Nginx 访问日志，默认日志格式可能包含客户端或代理 IP，不能仅根据数据库字段推断整条链路的日志已脱敏。
 
-## Cloud API
+## 尚未完成的产品目标
 
-OpenResty provides:
-
-- `/health`
-- `/v1/captcha/challenge`
-- `/v1/captcha/verify`
-- `/v1/auth/sms/send`
-- `/v1/auth/sms/login`
-- `/v1/models/catalog`
-- `/v1/versions/check`
-- `/v1/devices/report`
-
-## Local Engine
-
-The local engine wraps the existing `scripts/transcribe_course.py` behavior. It should remain callable from:
-
-- CLI
-- Tauri command
-- Future automated tests
-
-## Data Storage
-
-Cloud MySQL stores masked and hashed identifiers. Local client stores:
-
-- Login token
-- Device ID
-- Model install metadata
-- User settings
-- Optional LLM provider config
-
-API keys must use OS secure storage through Tauri-compatible credential storage.
-
+用户配置 LLM API 生成 `solution.md`、客户端账号登录联动、字幕翻译和 macOS 打包等属于产品规划，不能作为当前便携客户端的既有功能。目标与历史验收清单见[实施计划](IMPLEMENTATION_PLAN.md)和[版本交付清单](VERSIONED_DELIVERABLES.md)。
