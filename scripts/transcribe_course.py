@@ -294,6 +294,41 @@ def write_tutorial(path: Path, title: str, segments: list[TranscriptSegment]) ->
             file.write("- 如果涉及实际操作，建议完成一次小样测试后再进入下一段。\n\n")
 
 
+def write_video_tutorial(path: Path, video: Path, segments: list[TranscriptSegment]) -> None:
+    if not segments:
+        write_tutorial(path, video.stem, segments)
+        return
+    interval = max(60, math.ceil(segments[-1].end / 24))
+    sections: dict[int, list[TranscriptSegment]] = {}
+    for segment in segments:
+        sections.setdefault(int(segment.start // interval), []).append(segment)
+    cues = ("选择", "上传", "点击", "输入", "设置", "安装", "打开", "select", "click", "upload", "enter")
+    images = path.parent / "images"
+    images.mkdir(parents=True, exist_ok=True)
+    lines = [f"# {video.stem} 图文教程", ""]
+    for number, items in enumerate(sections.values(), 1):
+        middle = (items[0].start + items[-1].end) / 2
+        focus = max(items, key=lambda item: (sum(cue in item.text.lower() for cue in cues),
+                                            -abs(item.start - middle)))
+        moment = (focus.start + focus.end) / 2
+        stamp = format_md_time(moment)
+        frame = images / f"step-{number:02d}-{int(moment * 1000)}.jpg"
+        capture = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{moment:.3f}", "-i", str(video),
+                                  "-map", "0:v:0", "-frames:v", "1", "-q:v", "3",
+                                  "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"], capture_output=True)
+        lines.extend([f"## {format_md_time(items[0].start)} · {focus.text[:60]}", ""])
+        pos = items.index(focus) + 1
+        lines.extend([" ".join(item.text for item in items[:pos]), ""])
+        if capture.returncode == 0 and capture.stdout:
+            frame.write_bytes(capture.stdout)
+            lines.extend([f"![{stamp} 视频画面](images/{frame.name})", "", f"画面时间 {stamp}", ""])
+        else:
+            lines.extend([f"画面时间 {stamp}（未能提取此帧）", ""])
+        if pos < len(items):
+            lines.extend([" ".join(item.text for item in items[pos:]), ""])
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
 def write_implementation_plan(path: Path, title: str, segments: list[TranscriptSegment]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     duration = segments[-1].end if segments else 0
@@ -408,7 +443,7 @@ def process_video(
         progress("write_files", {"subtitleCount": len(segments)})
     write_srt(srt_path, segments)
     write_transcript_md(transcript_path, title, segments)
-    write_tutorial(tutorial_path, title, segments)
+    write_video_tutorial(tutorial_path, video, segments)
     write_implementation_plan(plan_path, title, segments)
 
     duration_seconds = segments[-1].end if segments else 0.0

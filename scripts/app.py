@@ -199,6 +199,14 @@ def transcribe_from_ui(
     except Exception as exc:
         raise gr.Error(f"转写失败：{exc}") from exc
 
+    from zipfile import ZipFile
+    import re
+    tutorial_bundle = result.tutorial_md.with_suffix(".zip")
+    with ZipFile(tutorial_bundle, "w") as bundle:
+        bundle.write(result.tutorial_md, "tutorial.md")
+        for name in re.findall(r"^!\[.*?\]\((images/step-[0-9-]+\.jpg)\)$",
+                               result.tutorial_md.read_text(encoding="utf-8"), re.MULTILINE):
+            bundle.write(result.tutorial_md.parent / name, name)
     progress(1.0, desc="处理完成")
     status = (
         "### 处理完成\n"
@@ -211,7 +219,7 @@ def transcribe_from_ui(
         status,
         str(result.srt),
         str(result.transcript_md),
-        str(result.tutorial_md),
+        str(tutorial_bundle),
         str(result.implementation_plan_md),
     )
 
@@ -260,7 +268,7 @@ def build_app() -> gr.Blocks:
             srt_file = gr.File(label="SRT 字幕")
             transcript_file = gr.File(label="MD 时间轴文稿")
         with gr.Row():
-            tutorial_file = gr.File(label="详细教程")
+            tutorial_file = gr.File(label="图文教程（ZIP，解压后打开 Markdown）")
             plan_file = gr.File(label="实施方案")
 
         check_model_btn.click(model_status, outputs=model_box)
