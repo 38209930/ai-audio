@@ -7,6 +7,7 @@ downloads/
 node_modules/
 dist/
 dist-portable/
+dist-portable-backups/
 target/
 .tauri/
 apps/windows-client/src-tauri/gen/

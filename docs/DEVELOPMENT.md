@@ -27,7 +27,9 @@ docs                      用户、开发、部署和产品文档
 
 Web UI 将教程和引用的图片打成 ZIP；桌面客户端和 CLI 在输出目录中生成 `analysis/tutorial.md`，有成功截图时会创建 `analysis/images/`。重跑或无字幕回退时会自动清理旧 `step-*.jpg` 和陈旧 `tutorial.zip`，避免新旧产物混杂。截图提取失败（含 `ffmpeg` 缺失或超时）会降级保留时间提示；无字幕时回退为文本教程。这些产物仍需人工核对。
 
-输入文件名经 `safe_stem` 规范化并用于默认输出路径：纯 ASCII 名称保持原样，含中文或被剥离字符的名称追加 8 位确定性短哈希以防目录碰撞。`split_audio` 会写入 `audio/segments/manifest.json` 记录来源视频与真实切片时长，`--skip-audio` 复用时会校验一致性并按真实时长累计时间偏移。具体操作见[使用说明](USAGE.zh-CN.md#7-输出文件说明)。
+`safe_stem` 以去扩展名的文件名生成默认输出目录。规范化会替换中文、空格等字符，并去掉首尾的点、下划线和连字符。原名有变化时追加原名 SHA-256 的前 8 位，相同原名仍映射到同一目录。
+
+`split_audio` 按从零起连续的数字编号排列切片，并在全部完成后替换 `audio/segments/manifest.json`。清单记录源文件名、大小、SHA-256、切片参数及各 WAV 的名称、SHA-256 和实测时长。`--skip-audio` 会复核这些信息，并用前置切片的实测时长累加时间偏移。旧清单缺少指纹或文件不匹配时，去掉该选项重新提取一次即可。见[使用说明](USAGE.zh-CN.md#7-输出文件说明)。
 
 云端 API：
 
@@ -241,6 +243,8 @@ dist-portable/AI-Audio-Windows-Portable/
 6. 复制本地 engine 和转写脚本。
 7. 创建空的 `models/` 和 `output/` 目录。
 
+完整构建先写入 `.cache/portable/stage-<构建标识>/`。发布时，脚本把已有便携目录整体移到 `dist-portable-backups/AI-Audio-Windows-Portable-<构建标识>/`，再将新目录移入正式位置。替换失败时会尝试恢复原目录。旧模型、转写结果和用户自行加入的文件都随旧目录保留。需要复用旧模型时，在新客户端的“模型管理”里选择旧目录下的 `models/`。
+
 默认完整构建携带 cuBLAS、cuDNN 和 NVRTC，无需终端用户手动安装这三项。也可以改用自己的 DLL 压缩包：
 
 ```powershell
@@ -249,7 +253,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows_portable.ps1 -Cud
 
 指定压缩包时，脚本会跳过 NVIDIA wheel 并把压缩包内的 DLL 复制到 `cuda/bin/`。两种方式都仍需要正常的 NVIDIA 显卡驱动。Windows CUDA 转写会在提取音频之前先做一次短样本解码；失败可改用 CPU / int8。
 
-如只验证目录复制和客户端构建，不下载 Python/ffmpeg，可运行：
+开发时可在现有目录就地更新客户端、引擎与脚本，沿用已有运行时、模型和输出。该模式不会创建备份，正式发布使用上面的完整构建命令。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_portable.ps1 -SkipRuntimeDownload

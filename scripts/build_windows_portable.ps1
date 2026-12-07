@@ -8,11 +8,14 @@
 
 $ErrorActionPreference = "Stop"
 
-$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ClientDir = Join-Path $RepoRoot "apps\windows-client"
 $TauriDir = Join-Path $ClientDir "src-tauri"
-$PortableRoot = Join-Path $RepoRoot "dist-portable\AI-Audio-Windows-Portable"
+$ReleaseParent = Join-Path $RepoRoot "dist-portable"
+$ReleaseRoot = Join-Path $ReleaseParent "AI-Audio-Windows-Portable"
 $CacheDir = Join-Path $RepoRoot ".cache\portable"
+$BuildId = (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
+$PortableRoot = if ($SkipRuntimeDownload) { $ReleaseRoot } else { Join-Path $CacheDir "stage-$BuildId" }
 $PythonDir = Join-Path $PortableRoot "python"
 $FfmpegDir = Join-Path $PortableRoot "ffmpeg"
 $CudaDir = Join-Path $PortableRoot "cuda"
@@ -22,23 +25,39 @@ if (-not $PythonUrl) {
   $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/$PythonZipName"
 }
 
-function New-CleanDirectory([string]$Path) {
-  if (Test-Path $Path) {
-    Remove-Item -LiteralPath $Path -Recurse -Force
+function Assert-ProjectPath([string]$Path) {
+  $dir = [System.IO.DirectoryInfo]::new([System.IO.Path]::GetFullPath($Path))
+  if (-not $dir.FullName.StartsWith($RepoRoot + "\", [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Path outside the project: $Path"
   }
-  New-Item -ItemType Directory -Force -Path $Path | Out-Null
+  while ($dir.FullName -ne $RepoRoot) {
+    if ($dir.Exists -and ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Unexpected directory link: $($dir.FullName)"
+    }
+    $dir = $dir.Parent
+  }
 }
 
-function Initialize-PortableDirectory {
-  New-Item -ItemType Directory -Force -Path $PortableRoot | Out-Null
-  Remove-Item -LiteralPath (Join-Path $PortableRoot "AI Audio.exe") -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $PortableRoot "README.txt") -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $PortableRoot "engine") -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath (Join-Path $PortableRoot "scripts") -Recurse -Force -ErrorAction SilentlyContinue
-  if (-not $SkipRuntimeDownload) {
-    Remove-Item -LiteralPath $PythonDir -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $FfmpegDir -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $CudaDir -Recurse -Force -ErrorAction SilentlyContinue
+function Publish-PortableDirectory {
+  Assert-ProjectPath $PortableRoot
+  Assert-ProjectPath $ReleaseRoot
+  New-Item -ItemType Directory -Force -Path $ReleaseParent | Out-Null
+  $backupPath = $null
+  if (Test-Path -LiteralPath $ReleaseRoot) {
+    $backupParent = Join-Path $RepoRoot "dist-portable-backups"
+    $backupPath = Join-Path $backupParent "AI-Audio-Windows-Portable-$BuildId"
+    Assert-ProjectPath $backupPath
+    New-Item -ItemType Directory -Force -Path $backupParent | Out-Null
+    [IO.Directory]::Move($ReleaseRoot, $backupPath)
+    Write-Host "Previous portable directory preserved at $backupPath"
+  }
+  try {
+    [IO.Directory]::Move($PortableRoot, $ReleaseRoot)
+  } catch {
+    if ($backupPath -and -not (Test-Path -LiteralPath $ReleaseRoot)) {
+      [IO.Directory]::Move($backupPath, $ReleaseRoot)
+    }
+    throw
   }
 }
 
@@ -62,8 +81,17 @@ Write-Host "Building Tauri executable"
 npm --workspace apps/windows-client run tauri -- build --no-bundle
 if ($LASTEXITCODE -ne 0) { throw "Tauri build failed ($LASTEXITCODE)." }
 
-Initialize-PortableDirectory
+Assert-ProjectPath $PortableRoot
 New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
+if ($SkipRuntimeDownload) {
+  foreach ($name in @("engine", "scripts")) {
+    $codeDir = Join-Path $PortableRoot $name
+    Assert-ProjectPath $codeDir
+    if (Test-Path -LiteralPath $codeDir) { Remove-Item -LiteralPath $codeDir -Recurse -Force }
+  }
+} else {
+  New-Item -ItemType Directory -Path $PortableRoot | Out-Null
+}
 New-Item -ItemType Directory -Force -Path (Join-Path $PortableRoot "engine") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PortableRoot "scripts") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PortableRoot "models") | Out-Null
@@ -73,7 +101,7 @@ $ExeSource = Join-Path $TauriDir "target\release\ai-audio-windows-client.exe"
 if (-not (Test-Path $ExeSource)) {
   throw "Tauri executable not found: $ExeSource"
 }
-Copy-Item $ExeSource (Join-Path $PortableRoot "AI Audio.exe")
+Copy-Item $ExeSource (Join-Path $PortableRoot "AI Audio.exe") -Force
 Copy-Item (Join-Path $RepoRoot "apps\local-engine\engine_cli.py") (Join-Path $PortableRoot "engine\engine_cli.py")
 Copy-Item (Join-Path $RepoRoot "scripts\transcribe_course.py") (Join-Path $PortableRoot "scripts\transcribe_course.py")
 
@@ -94,7 +122,9 @@ if (-not $SkipRuntimeDownload) {
   $GetPip = Join-Path $CacheDir "get-pip.py"
   Download-File "https://bootstrap.pypa.io/get-pip.py" $GetPip
   & (Join-Path $PythonDir "python.exe") $GetPip
+  if ($LASTEXITCODE -ne 0) { throw "Portable pip bootstrap failed ($LASTEXITCODE)." }
   & (Join-Path $PythonDir "python.exe") -m pip install --upgrade pip
+  if ($LASTEXITCODE -ne 0) { throw "Portable pip upgrade failed ($LASTEXITCODE)." }
   $EnginePackages = @("faster-whisper==1.2.1", "ctranslate2==4.7.1", "huggingface-hub==1.14.0")
   if (-not $CudaDllZipUrl) {
     $EnginePackages += @("nvidia-cublas-cu12==12.9.2.10", "nvidia-cudnn-cu12==9.24.0.43", "nvidia-cuda-nvrtc-cu12==12.9.86")
@@ -106,11 +136,8 @@ if (-not $SkipRuntimeDownload) {
   if ($LASTEXITCODE -ne 0) { throw "Portable engine dependency installation failed ($LASTEXITCODE)." }
 
   $FfmpegZip = Join-Path $CacheDir "ffmpeg-release-essentials.zip"
-  $FfmpegExtract = Join-Path $CacheDir "ffmpeg"
+  $FfmpegExtract = Join-Path $PortableRoot ".ffmpeg-unpack"
   Download-File $FfmpegUrl $FfmpegZip
-  if (Test-Path $FfmpegExtract) {
-    Remove-Item -LiteralPath $FfmpegExtract -Recurse -Force
-  }
   Expand-Archive -LiteralPath $FfmpegZip -DestinationPath $FfmpegExtract -Force
   $BinDir = Get-ChildItem -Path $FfmpegExtract -Recurse -Directory -Filter "bin" | Select-Object -First 1
   if (-not $BinDir) {
@@ -119,19 +146,20 @@ if (-not $SkipRuntimeDownload) {
   New-Item -ItemType Directory -Force -Path (Join-Path $FfmpegDir "bin") | Out-Null
   Copy-Item (Join-Path $BinDir.FullName "ffmpeg.exe") (Join-Path $FfmpegDir "bin\ffmpeg.exe")
   Copy-Item (Join-Path $BinDir.FullName "ffprobe.exe") (Join-Path $FfmpegDir "bin\ffprobe.exe")
+  Assert-ProjectPath $FfmpegExtract
+  Remove-Item -LiteralPath $FfmpegExtract -Recurse -Force
 
   New-Item -ItemType Directory -Force -Path (Join-Path $CudaDir "bin") | Out-Null
   if ($CudaDllZipUrl) {
     $CudaZip = Join-Path $CacheDir (Split-Path $CudaDllZipUrl -Leaf)
-    $CudaExtract = Join-Path $CacheDir "cuda-dlls"
+    $CudaExtract = Join-Path $PortableRoot ".cuda-unpack"
     Download-File $CudaDllZipUrl $CudaZip
-    if (Test-Path $CudaExtract) {
-      Remove-Item -LiteralPath $CudaExtract -Recurse -Force
-    }
     Expand-Archive -LiteralPath $CudaZip -DestinationPath $CudaExtract -Force
     Get-ChildItem -Path $CudaExtract -Recurse -Filter "*.dll" | ForEach-Object {
       Copy-Item $_.FullName (Join-Path $CudaDir "bin")
     }
+    Assert-ProjectPath $CudaExtract
+    Remove-Item -LiteralPath $CudaExtract -Recurse -Force
   }
 }
 
@@ -152,5 +180,8 @@ $Readme = @'
 '@
 Set-Content -LiteralPath (Join-Path $PortableRoot "README.txt") -Value $Readme -Encoding UTF8
 
+if (-not $SkipRuntimeDownload) {
+  Publish-PortableDirectory
+}
 Write-Host "Portable package created:"
-Write-Host $PortableRoot
+Write-Host $ReleaseRoot

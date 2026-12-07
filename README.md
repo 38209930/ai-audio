@@ -1,10 +1,10 @@
 # AI Audio Course Transcription
 
-AI Audio is a local video-to-course-notes tool for creators, educators, and learners. It uploads a course video, extracts audio, splits it into safe chunks, transcribes it with faster-whisper, and generates:
+AI Audio turns a local course video into editable notes. It extracts and transcribes the audio with faster-whisper, then uses timestamps in the transcript to select frames from the video.
 
 - SRT subtitles
 - Markdown timeline transcript
-- Detailed course tutorial draft
+- Illustrated tutorial draft with timestamped video frames
 - Implementation-plan draft
 
 It includes a Windows portable client, an optional WSL Gradio Web UI, and a command-line workflow. The Windows portable client is the default path and does not require users to install WSL, Python, or ffmpeg.
@@ -18,18 +18,16 @@ It includes a Windows portable client, an optional WSL Gradio Web UI, and a comm
 - Default 10-minute audio segments to reduce failure risk
 - Automatic model check and optional download from `hf-mirror.com`
 - Offline local model support
-- Downloadable `.srt`, `.md`, `tutorial.md`, and `implementation_plan.md`
+- Subtitles, transcript, illustrated tutorial and implementation plan in the local output directory
 - Stable mode for lower VRAM usage: 5-minute chunks and `int8_float16`
 
-## Screens
+## Windows workflow
 
-The app is intentionally local-first:
-
-1. Start the Web UI.
-2. Upload one video.
-3. Check or download the model.
-4. Click transcription.
-5. Download the generated files.
+1. Open `AI Audio.exe`. Local transcription requires no account.
+2. Open **模型管理** to select an existing local model or download one.
+3. In **转写任务**, choose a video. Clear the language field for automatic detection.
+4. Start transcription and open the output directory when the task finishes.
+5. Share `analysis/tutorial.md` together with its sibling `images/` folder. The optional Web UI offers a tutorial ZIP containing both.
 
 ## Requirements
 
@@ -124,10 +122,12 @@ For `input/course_01.mp4`, output is written to:
 ```text
 output/course_01/
   audio/full.wav
+  audio/segments/manifest.json
   audio/segments/part_000.wav
   transcripts/course_01.srt
   transcripts/course_01.md
   analysis/tutorial.md
+  analysis/images/step-*.jpg
   analysis/implementation_plan.md
 ```
 

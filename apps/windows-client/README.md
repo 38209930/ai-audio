@@ -23,7 +23,7 @@ npm run client:portable
 
 输出为 `dist-portable/AI-Audio-Windows-Portable/`，包含 `AI Audio.exe`、`engine/`、`scripts/`、`python/`、`ffmpeg/`、`cuda/`、`models/` 和 `output/`。模型不会内置，用户需下载或手动准备。默认完整构建包含 NVIDIA 运行库，GPU 模式仍需要可用的显卡和驱动；构建选项见[开发文档](../../docs/DEVELOPMENT.md#8-windows-便携版构建)。
 
-构建会替换便携目录中的程序和运行时文件；请勿将需要保留的其他文件放在这些受构建脚本管理的目录中。源代码更新不会自动改变已构建的便携包，需要重新构建才能携带新的引擎与流水线。
+完整构建在独立目录准备新包，发布时把已有便携目录整体保存到 `dist-portable-backups/AI-Audio-Windows-Portable-<构建标识>/`。新包的 `models/` 和 `output/` 为空。升级后可在“模型管理”中选择备份里的 `models/`，原有转写结果也在备份中。开发用的 `-SkipRuntimeDownload` 会在现有便携目录就地更新程序与脚本。
 
 ## 界面行为
 

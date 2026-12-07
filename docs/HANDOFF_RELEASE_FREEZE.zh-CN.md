@@ -122,3 +122,11 @@ npm run client:portable
 3. **Tauri 实时流式进度与自定义输出目录**：当前已改为异步不阻塞 UI，但 JSONL 事件仍在任务结束后统一展示；后续可升级为 `Command` 管道逐行 emit Tauri event 并提供输出目录选择。
 4. **宿主 Nginx 证书路径参数化与访问日志合规**：部署到新域名 ECS 前替换 `deploy/aliyun/nginx-https.example.conf` 中的示例证书路径，并按合规要求配置宿主 Nginx `access_log` 脱敏或关闭。
 5. **OpenResty HTTP Method 约束**：在 `services/openresty-api/conf/nginx.conf` 中为各路由增加 `limit_except` 约束，拒绝非预期 HTTP 方法。
+
+## 6. 接收复核与本次发布范围
+
+原工作区的三个文档及启动脚本已独立保存在 `169646f`。接收时补齐了同名同大小视频被替换、切片内容或时长不符、旧清单缺少指纹和编号跨过 999 的回归覆盖。使用旧输出目录时，先去掉 `--skip-audio` 完整运行一次，随后即可按新清单复用。Web UI 重复上传的副本命名和 CLI 的空语言参数已同步到[使用说明](USAGE.zh-CN.md)。
+
+Windows 完整构建将旧便携目录整体备份，再发布含空 `models/` 和 `output/` 的新目录。备份位置和开发用就地更新选项见[开发文档](DEVELOPMENT.md#8-windows-便携版构建)。
+
+本次发布对象为 Windows 便携客户端。云端 API 上线前仍需复核冒烟脚本的令牌输出、验证码入参边界、随机源失败处理、可信代理范围、健康检查重试及迁移账号配置。目标测试环境另行验证迁移 005、宿主 HTTPS 配置和日志脱敏。

@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
@@ -150,14 +152,18 @@ class VideoTutorialAndPipelineTest(unittest.TestCase):
             manifest = {
                 "sourceName": video.name,
                 "sourceSize": video.stat().st_size,
+                "sourceSha256": hashlib.sha256(video.read_bytes()).hexdigest(),
                 "segmentSeconds": 300,
                 "segments": [
-                    {"file": "part_000.wav", "duration": 298.5},
-                    {"file": "part_001.wav", "duration": 140.25},
+                    {"file": p0.name, "duration": 298.5, "sha256": hashlib.sha256(p0.read_bytes()).hexdigest()},
+                    {"file": p1.name, "duration": 140.25, "sha256": hashlib.sha256(p1.read_bytes()).hexdigest()},
                 ],
             }
             (seg_dir / tc.SEGMENT_MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
 
+            probe = patch.object(tc, "probe_duration", side_effect={p0: 298.5, p1: 140.25}.__getitem__)
+            probe.start()
+            self.addCleanup(probe.stop)
             offsets = tc.resolve_segment_offsets([p0, p1], seg_dir, 300, video, skip_audio=True)
             self.assertEqual(offsets, [0.0, 298.5])
 
@@ -166,6 +172,58 @@ class VideoTutorialAndPipelineTest(unittest.TestCase):
 
             with self.assertRaisesRegex(RuntimeError, "do not match"):
                 tc.resolve_segment_offsets([p0, p1], seg_dir, 300, other_video, skip_audio=True)
+
+            video.write_bytes(b"y" * 1024)
+            with self.assertRaisesRegex(RuntimeError, "--skip-audio"):
+                tc.resolve_segment_offsets([p0, p1], seg_dir, 300, video, True)
+            video.write_bytes(b"x" * 1024)
+            p1.write_bytes(b"w2")
+            with self.assertRaisesRegex(RuntimeError, p1.name):
+                tc.resolve_segment_offsets([p0, p1], seg_dir, 300, video, True)
+
+            manifest_path = seg_dir / tc.SEGMENT_MANIFEST_NAME
+            manifest_path.unlink()
+            for contents in (None, "{", "{}", "[]", json.dumps({**manifest, "sourceSha256": None})):
+                with self.subTest(contents=contents):
+                    if contents is not None:
+                        manifest_path.write_text(contents, encoding="utf-8")
+                    with self.assertRaisesRegex(RuntimeError, "--skip-audio"):
+                        tc.resolve_segment_offsets([p0, p1], seg_dir, 300, video, True)
+
+            for duration in (0, -1, 302, 280.0, float("nan"), True):
+                with self.subTest(duration=duration):
+                    manifest["segments"][0]["duration"] = duration
+                    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                    with self.assertRaisesRegex(RuntimeError, "duration"):
+                        tc.resolve_segment_offsets([p0, p1], seg_dir, 300, video, True)
+
+    def test_numeric_segment_order_and_missing_part(self):
+        directory = Path("segments")
+        paths = [directory / f"part_{index:03d}.wav" for index in range(1001)]
+        with patch.object(Path, "glob", return_value=sorted(paths)):
+            self.assertEqual(tc.ordered_audio_segments(directory), paths)
+        with patch.object(Path, "glob", return_value=[paths[0], paths[2]]):
+            with self.assertRaisesRegex(RuntimeError, "Non-contiguous"):
+                tc.ordered_audio_segments(directory)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe required")
+    def test_split_writes_reusable_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audio = root / "课堂.wav"
+            with wave.open(str(audio), "wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", "PCM"))
+                wav.writeframes(b"\0\0" * 36000)
+            directory = root / "segments"
+            parts = tc.split_audio(audio, directory, 1, source_video=audio)
+            self.assertGreater(len(parts), 1)
+            offsets = tc.resolve_segment_offsets(parts, directory, 1, audio, True)
+            self.assertAlmostEqual(offsets[1], tc.probe_duration(parts[0]))
+
+    def test_cli_blank_language_uses_automatic_detection(self):
+        for extra in ([], ["--language", ""], ["--language", "   "]):
+            with patch.object(sys, "argv", ["transcribe_course.py", "video.mp4", *extra]):
+                self.assertIsNone(tc.parse_args().language)
 
     def test_engine_cli_empty_language_and_cuda_dll_handle_retention(self):
         with tempfile.TemporaryDirectory() as tmp:

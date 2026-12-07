@@ -11,6 +11,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Callable, Iterable
 from zipfile import ZipFile
 
@@ -171,16 +172,34 @@ def extract_audio(video: Path, full_audio: Path) -> None:
     )
 
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while block := source.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def ordered_audio_segments(directory: Path) -> list[Path]:
+    found = set(directory.glob("part_*.wav"))
+    ordered = [directory / f"part_{index:03d}.wav" for index in range(len(found))]
+    if set(ordered) != found:
+        raise RuntimeError(f"Non-contiguous audio segments in {directory}. Remove --skip-audio to rebuild.")
+    return ordered
+
+
 def split_audio(
     full_audio: Path,
     segment_dir: Path,
     segment_seconds: int,
     source_video: Path | None = None,
+    source_stat: os.stat_result | None = None,
 ) -> list[Path]:
     segment_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = segment_dir / SEGMENT_MANIFEST_NAME
+    manifest_path.unlink(missing_ok=True)
     for old_file in segment_dir.glob("part_*.wav"):
         old_file.unlink()
-    (segment_dir / SEGMENT_MANIFEST_NAME).unlink(missing_ok=True)
 
     run(
         [
@@ -199,19 +218,34 @@ def split_audio(
             str(segment_dir / "part_%03d.wav"),
         ]
     )
-    segment_paths = sorted(segment_dir.glob("part_*.wav"))
+    segment_paths = ordered_audio_segments(segment_dir)
     if segment_paths:
         manifest: dict[str, object] = {
             "segmentSeconds": segment_seconds,
-            "segments": [{"file": path.name, "duration": probe_duration(path)} for path in segment_paths],
+            "segments": [
+                {"file": path.name, "duration": probe_duration(path), "sha256": file_sha256(path)}
+                for path in segment_paths
+            ],
         }
-        if source_video is not None and source_video.exists():
+        if source_video is not None:
+            before = source_stat or source_video.stat()
+            manifest["sourceSha256"] = file_sha256(source_video)
+            after = source_video.stat()
+            if (
+                not os.path.samestat(before, after)
+                or before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns
+            ):
+                raise RuntimeError(f"Source video changed during audio extraction: {source_video}")
             manifest["sourceName"] = source_video.name
-            manifest["sourceSize"] = source_video.stat().st_size
-        (segment_dir / SEGMENT_MANIFEST_NAME).write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+            manifest["sourceSize"] = after.st_size
+        with NamedTemporaryFile(dir=segment_dir, delete=False) as tmp:
+            temp_path = Path(tmp.name)
+        try:
+            temp_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            temp_path.replace(manifest_path)
+        finally:
+            temp_path.unlink(missing_ok=True)
     return segment_paths
 
 
@@ -223,68 +257,40 @@ def resolve_segment_offsets(
     skip_audio: bool,
 ) -> list[float]:
     manifest_path = segment_dir / SEGMENT_MANIFEST_NAME
-    manifest: dict[str, object] | None = None
-    if manifest_path.is_file():
-        try:
-            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                manifest = loaded
-        except (OSError, ValueError):
-            manifest = None
-
-    if skip_audio and manifest is not None:
-        manifest_source_name = manifest.get("sourceName")
-        manifest_source_size = manifest.get("sourceSize")
-        if (
-            (manifest_source_name is not None and manifest_source_name != video.name)
-            or (manifest_source_size is not None and manifest_source_size != video.stat().st_size)
-        ):
-            raise RuntimeError(
-                f"Existing audio segments in {segment_dir} belong to '{manifest_source_name}' "
-                f"and do not match '{video.name}'. Remove --skip-audio or use a separate --output-dir."
-            )
-        manifest_segment_seconds = manifest.get("segmentSeconds")
-        if manifest_segment_seconds is not None and int(manifest_segment_seconds) != segment_seconds:
-            raise RuntimeError(
-                f"Existing audio segments were split with --segment-seconds {manifest_segment_seconds}, "
-                f"not {segment_seconds}. Use matching --segment-seconds or remove --skip-audio."
-            )
-        manifest_segments = manifest.get("segments")
-        if isinstance(manifest_segments, list):
-            manifest_names = [item.get("file") for item in manifest_segments if isinstance(item, dict)]
-            actual_names = [path.name for path in segment_paths]
-            if manifest_names != actual_names:
-                raise RuntimeError(
-                    f"Existing audio segments in {segment_dir} do not match manifest.json. "
-                    "Remove --skip-audio to re-extract audio."
-                )
-
-    durations: list[float] | None = None
-    if manifest is not None and isinstance(manifest.get("segments"), list):
-        entries = manifest["segments"]
-        if len(entries) == len(segment_paths) and all(
-            isinstance(item, dict)
-            and item.get("file") == path.name
-            and isinstance(item.get("duration"), (int, float))
-            for item, path in zip(entries, segment_paths)
-        ):
-            durations = [float(item["duration"]) for item in entries]
-
-    if durations is None:
-        durations = [probe_duration(path) for path in segment_paths]
-
-    failures = [
-        (path.name, duration)
-        for path, duration in zip(segment_paths, durations)
-        if duration > segment_seconds + 1
-    ]
-    if failures:
-        details = ", ".join(f"{name}={duration:.2f}s" for name, duration in failures)
-        raise RuntimeError(f"Audio segments exceed {segment_seconds}s: {details}")
-
+    invalid = f"Invalid or incomplete {manifest_path}. Remove --skip-audio to re-extract audio."
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(invalid) from exc
+    if not isinstance(manifest, dict):
+        raise RuntimeError(invalid)
+    if type(manifest.get("segmentSeconds")) is not int or manifest["segmentSeconds"] != segment_seconds:
+        raise RuntimeError(f"Unmatched --segment-seconds. {invalid}")
+    if skip_audio and (
+        manifest.get("sourceName") != video.name
+        or type(manifest.get("sourceSize")) is not int
+        or manifest.get("sourceSize") != video.stat().st_size
+        or manifest.get("sourceSha256") != file_sha256(video)
+    ):
+        raise RuntimeError(f"Cached segments do not match '{video.name}'. {invalid}")
+    entries = manifest.get("segments")
+    if not isinstance(entries, list) or len(entries) != len(segment_paths):
+        raise RuntimeError(invalid)
     offsets: list[float] = []
     elapsed = 0.0
-    for duration in durations:
+    for path, entry in zip(segment_paths, entries):
+        if not isinstance(entry, dict) or entry.get("file") != path.name:
+            raise RuntimeError(invalid)
+        duration = entry.get("duration")
+        if type(duration) not in (int, float) or not 0 < duration <= segment_seconds + 1:
+            raise RuntimeError(f"Invalid duration for {path.name}. {invalid}")
+        if skip_audio:
+            if entry.get("sha256") != file_sha256(path):
+                raise RuntimeError(f"Audio segment content changed: {path.name}. {invalid}")
+            measured = probe_duration(path)
+            if not abs(duration - measured) <= 0.001:
+                raise RuntimeError(f"Cached duration does not match {path.name}. {invalid}")
+            duration = measured
         offsets.append(elapsed)
         elapsed += duration
     return offsets
@@ -581,17 +587,18 @@ def process_video(
         raise
 
     if not skip_audio:
+        source_stat = video.stat()
         if progress:
             progress("extract_audio", {"target": str(full_audio)})
         extract_audio(video, full_audio)
         if progress:
             progress("split_audio", {"segmentSeconds": segment_seconds})
-        segment_paths = split_audio(full_audio, segment_dir, segment_seconds, source_video=video)
+        segment_paths = split_audio(full_audio, segment_dir, segment_seconds, source_video=video, source_stat=source_stat)
     else:
-        segment_paths = sorted(segment_dir.glob("part_*.wav"))
+        segment_paths = ordered_audio_segments(segment_dir)
 
     if not segment_paths:
-        raise RuntimeError(f"No audio segments found in {segment_dir}")
+        raise RuntimeError(f"No audio segments found in {segment_dir}. Re-extract audio without --skip-audio.")
 
     segment_offsets = resolve_segment_offsets(
         segment_paths=segment_paths,
@@ -670,7 +677,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, help="Output directory. Defaults to output/<video-stem>.")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Model name or local model directory.")
     parser.add_argument("--allow-download", action="store_true", help="Allow remote model names that may auto-download.")
-    parser.add_argument("--language", default=None, help="Language code, for example zh or en. Default: auto.")
+    parser.add_argument("--language", type=lambda value: value.strip() or None,
+                        help="Language code, for example zh or en. Default: auto.")
     parser.add_argument("--device", default="cuda", choices=["cuda", "cpu", "auto"], help="Whisper device.")
     parser.add_argument("--compute-type", default="float16", help="CTranslate2 compute type.")
     parser.add_argument("--segment-seconds", type=int, default=600, help="Maximum audio segment length.")

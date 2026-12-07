@@ -24,7 +24,7 @@
 - [部署文档](DEPLOYMENT.zh-CN.md)：ECS、MySQL、Redis、HTTPS 和运维流程；其中的服务器路径和域名是部署示例，须按目标环境确认。
 - [阿里云脚本说明](../deploy/aliyun/README.md)：部署脚本、Nginx 模板和环境变量模板。
 - [云端接口冒烟测试](../tests/cloud/README.md)：测试范围及验证码人工验证方式。脚本会产生游客记录和验证码状态，运行前须确认目标环境。
-- [封板修复与工程师交接说明](HANDOFF_RELEASE_FREEZE.zh-CN.md)：独立加固分支的改动清单、验证记录、合并主干步骤与封板后遗留项。
+- [封板修复与工程师交接说明](HANDOFF_RELEASE_FREEZE.zh-CN.md)汇总了加固分支改动、接收复核、Windows 发布范围及云端待验事项。
 
 ## 产品规划和约束
 
