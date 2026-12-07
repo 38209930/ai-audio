@@ -36,6 +36,7 @@ from transcribe_course import (  # noqa: E402
 ENGINE_VERSION = "0.2.0"
 HF_MIRROR = "https://hf-mirror.com"
 HF_ORIGINAL = "https://huggingface.co"
+_WINDOWS_DLL_DIRECTORY_HANDLES: list[object] = []
 
 MODEL_CATALOG = [
     {
@@ -202,7 +203,7 @@ def transcribe(args: argparse.Namespace) -> None:
         video=Path(args.video),
         output_dir=Path(args.output_dir) if args.output_dir else None,
         model=str(selected_model),
-        language=args.language,
+        language=(args.language or "").strip() or None,
         device=args.device,
         compute_type=args.compute_type,
         segment_seconds=args.segment_seconds,
@@ -270,10 +271,10 @@ def main() -> None:
     if ffmpeg_dir:
         os.environ["PATH"] = ffmpeg_dir + os.pathsep + os.environ.get("PATH", "")
     cuda_dir = os.environ.get("AI_AUDIO_CUDA_DIR")
-    if cuda_dir:
+    if cuda_dir and Path(cuda_dir).is_dir():
         os.environ["PATH"] = cuda_dir + os.pathsep + os.environ.get("PATH", "")
         if os.name == "nt" and hasattr(os, "add_dll_directory"):
-            os.add_dll_directory(cuda_dir)
+            _WINDOWS_DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(cuda_dir))
 
     parser = build_parser()
     args = parser.parse_args()

@@ -326,7 +326,7 @@ function Home({
   return (
     <section>
       <h1>Windows 便携版视频转写工具</h1>
-      <p>本地免登录使用，选择视频后生成 SRT 字幕、Markdown 时间轴文稿、详细教程和实施方案。</p>
+      <p>本地免登录使用，选择视频后生成 SRT 字幕、Markdown 时间轴文稿、图文教程和实施方案。</p>
       <div className="grid">
         <InfoCard title="引擎" text={engineVersion ? `本地 engine ${engineVersion}` : "正在检查本地 engine"} />
         <InfoCard
@@ -391,7 +391,12 @@ function Tasks({
           <label>当前模型</label>
           <input value={selectedModel?.name ?? "模型未就绪"} disabled />
           <label>语言代码</label>
-          <input value={settings.language} onChange={(event) => onSetting("language", event.target.value)} disabled={busy} />
+          <input
+            value={settings.language}
+            placeholder="留空自动检测"
+            onChange={(event) => onSetting("language", event.target.value)}
+            disabled={busy}
+          />
           <label>切片秒数</label>
           <input
             type="number"
@@ -437,9 +442,10 @@ function ResultPanel({ result }: { result: TranscribeResult }) {
       <div className="file-grid">
         <PathBox title="SRT 字幕" path={result.result.srt} />
         <PathBox title="MD 时间轴文稿" path={result.result.transcriptMd} />
-        <PathBox title="详细教程" path={result.result.tutorialMd} />
+        <PathBox title="图文教程" path={result.result.tutorialMd} />
         <PathBox title="实施方案" path={result.result.implementationPlanMd} />
       </div>
+      <p>复制或分享图文教程时，请一并保留同目录下的 <code>images/</code> 截图文件夹。</p>
       <h2>处理日志</h2>
       <ul className="log-list">
         {result.log.map((item, index) => (
