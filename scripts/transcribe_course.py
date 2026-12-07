@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import math
 import os
 import re
@@ -10,6 +12,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
+from zipfile import ZipFile
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -26,6 +29,11 @@ REQUIRED_MODEL_FILES = (
 )
 
 _WINDOWS_DLL_DIRECTORY_HANDLES: list[object] = []
+SEGMENT_MANIFEST_NAME = "manifest.json"
+ZH_TUTORIAL_CUES = ("选择", "上传", "点击", "输入", "设置", "安装", "打开")
+EN_TUTORIAL_CUE_PATTERNS = tuple(
+    re.compile(rf"\b{word}\b", re.IGNORECASE) for word in ("select", "click", "upload", "enter")
+)
 
 
 def required_model_files(path: Path) -> tuple[str, ...]:
@@ -68,8 +76,13 @@ def run(command: list[str]) -> None:
 
 
 def safe_stem(path: Path) -> str:
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", path.stem).strip("._-")
-    return stem or "course"
+    raw = path.stem
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._-")
+    base = stem or "course"
+    if base != raw:
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+        return f"{base}_{digest}"
+    return base
 
 
 def looks_like_local_path(value: str) -> bool:
@@ -158,10 +171,16 @@ def extract_audio(video: Path, full_audio: Path) -> None:
     )
 
 
-def split_audio(full_audio: Path, segment_dir: Path, segment_seconds: int) -> list[Path]:
+def split_audio(
+    full_audio: Path,
+    segment_dir: Path,
+    segment_seconds: int,
+    source_video: Path | None = None,
+) -> list[Path]:
     segment_dir.mkdir(parents=True, exist_ok=True)
     for old_file in segment_dir.glob("part_*.wav"):
         old_file.unlink()
+    (segment_dir / SEGMENT_MANIFEST_NAME).unlink(missing_ok=True)
 
     run(
         [
@@ -180,7 +199,95 @@ def split_audio(full_audio: Path, segment_dir: Path, segment_seconds: int) -> li
             str(segment_dir / "part_%03d.wav"),
         ]
     )
-    return sorted(segment_dir.glob("part_*.wav"))
+    segment_paths = sorted(segment_dir.glob("part_*.wav"))
+    if segment_paths:
+        manifest: dict[str, object] = {
+            "segmentSeconds": segment_seconds,
+            "segments": [{"file": path.name, "duration": probe_duration(path)} for path in segment_paths],
+        }
+        if source_video is not None and source_video.exists():
+            manifest["sourceName"] = source_video.name
+            manifest["sourceSize"] = source_video.stat().st_size
+        (segment_dir / SEGMENT_MANIFEST_NAME).write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    return segment_paths
+
+
+def resolve_segment_offsets(
+    segment_paths: list[Path],
+    segment_dir: Path,
+    segment_seconds: int,
+    video: Path,
+    skip_audio: bool,
+) -> list[float]:
+    manifest_path = segment_dir / SEGMENT_MANIFEST_NAME
+    manifest: dict[str, object] | None = None
+    if manifest_path.is_file():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                manifest = loaded
+        except (OSError, ValueError):
+            manifest = None
+
+    if skip_audio and manifest is not None:
+        manifest_source_name = manifest.get("sourceName")
+        manifest_source_size = manifest.get("sourceSize")
+        if (
+            (manifest_source_name is not None and manifest_source_name != video.name)
+            or (manifest_source_size is not None and manifest_source_size != video.stat().st_size)
+        ):
+            raise RuntimeError(
+                f"Existing audio segments in {segment_dir} belong to '{manifest_source_name}' "
+                f"and do not match '{video.name}'. Remove --skip-audio or use a separate --output-dir."
+            )
+        manifest_segment_seconds = manifest.get("segmentSeconds")
+        if manifest_segment_seconds is not None and int(manifest_segment_seconds) != segment_seconds:
+            raise RuntimeError(
+                f"Existing audio segments were split with --segment-seconds {manifest_segment_seconds}, "
+                f"not {segment_seconds}. Use matching --segment-seconds or remove --skip-audio."
+            )
+        manifest_segments = manifest.get("segments")
+        if isinstance(manifest_segments, list):
+            manifest_names = [item.get("file") for item in manifest_segments if isinstance(item, dict)]
+            actual_names = [path.name for path in segment_paths]
+            if manifest_names != actual_names:
+                raise RuntimeError(
+                    f"Existing audio segments in {segment_dir} do not match manifest.json. "
+                    "Remove --skip-audio to re-extract audio."
+                )
+
+    durations: list[float] | None = None
+    if manifest is not None and isinstance(manifest.get("segments"), list):
+        entries = manifest["segments"]
+        if len(entries) == len(segment_paths) and all(
+            isinstance(item, dict)
+            and item.get("file") == path.name
+            and isinstance(item.get("duration"), (int, float))
+            for item, path in zip(entries, segment_paths)
+        ):
+            durations = [float(item["duration"]) for item in entries]
+
+    if durations is None:
+        durations = [probe_duration(path) for path in segment_paths]
+
+    failures = [
+        (path.name, duration)
+        for path, duration in zip(segment_paths, durations)
+        if duration > segment_seconds + 1
+    ]
+    if failures:
+        details = ", ".join(f"{name}={duration:.2f}s" for name, duration in failures)
+        raise RuntimeError(f"Audio segments exceed {segment_seconds}s: {details}")
+
+    offsets: list[float] = []
+    elapsed = 0.0
+    for duration in durations:
+        offsets.append(elapsed)
+        elapsed += duration
+    return offsets
 
 
 def transcribe_segments(
@@ -191,14 +298,15 @@ def transcribe_segments(
     beam_size: int,
     vad_filter: bool,
     progress: Callable[[str, dict[str, object]], None] | None = None,
+    segment_offsets: list[float] | None = None,
 ) -> list[TranscriptSegment]:
     output: list[TranscriptSegment] = []
     next_index = 1
 
-    for segment_path in audio_segments:
+    for idx, segment_path in enumerate(audio_segments):
         match = re.search(r"part_(\d+)\.wav$", segment_path.name)
-        part_index = int(match.group(1)) if match else len(output)
-        offset = part_index * segment_seconds
+        part_index = int(match.group(1)) if match else idx
+        offset = segment_offsets[idx] if segment_offsets is not None and idx < len(segment_offsets) else float(part_index * segment_seconds)
         if progress:
             progress(
                 "transcribe_segment",
@@ -294,39 +402,102 @@ def write_tutorial(path: Path, title: str, segments: list[TranscriptSegment]) ->
             file.write("- 如果涉及实际操作，建议完成一次小样测试后再进入下一段。\n\n")
 
 
+def tutorial_cue_score(text: str) -> int:
+    zh_hits = sum(cue in text for cue in ZH_TUTORIAL_CUES)
+    en_hits = sum(bool(pattern.search(text)) for pattern in EN_TUTORIAL_CUE_PATTERNS)
+    return zh_hits + en_hits
+
+
 def write_video_tutorial(path: Path, video: Path, segments: list[TranscriptSegment]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    images = path.parent / "images"
+    if images.is_dir():
+        for old_image in images.glob("step-*.jpg"):
+            old_image.unlink(missing_ok=True)
+    path.with_suffix(".zip").unlink(missing_ok=True)
+
     if not segments:
+        if images.is_dir() and not any(images.iterdir()):
+            images.rmdir()
         write_tutorial(path, video.stem, segments)
         return
-    interval = max(60, math.ceil(segments[-1].end / 24))
+
+    max_end = max(segment.end for segment in segments)
+    interval = max(60, math.ceil(max_end / 24))
     sections: dict[int, list[TranscriptSegment]] = {}
     for segment in segments:
         sections.setdefault(int(segment.start // interval), []).append(segment)
-    cues = ("选择", "上传", "点击", "输入", "设置", "安装", "打开", "select", "click", "upload", "enter")
-    images = path.parent / "images"
-    images.mkdir(parents=True, exist_ok=True)
+
     lines = [f"# {video.stem} 图文教程", ""]
-    for number, items in enumerate(sections.values(), 1):
+    for number, key in enumerate(sorted(sections), 1):
+        items = sections[key]
         middle = (items[0].start + items[-1].end) / 2
-        focus = max(items, key=lambda item: (sum(cue in item.text.lower() for cue in cues),
-                                            -abs(item.start - middle)))
+        focus = max(items, key=lambda item: (tutorial_cue_score(item.text), -abs(item.start - middle)))
         moment = (focus.start + focus.end) / 2
         stamp = format_md_time(moment)
         frame = images / f"step-{number:02d}-{int(moment * 1000)}.jpg"
-        capture = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{moment:.3f}", "-i", str(video),
-                                  "-map", "0:v:0", "-frames:v", "1", "-q:v", "3",
-                                  "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"], capture_output=True)
+        try:
+            capture = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-ss",
+                    f"{moment:.3f}",
+                    "-i",
+                    str(video),
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-q:v",
+                    "3",
+                    "-f",
+                    "image2pipe",
+                    "-c:v",
+                    "mjpeg",
+                    "pipe:1",
+                ],
+                capture_output=True,
+                timeout=30,
+            )
+            frame_bytes = capture.stdout if capture.returncode == 0 and capture.stdout else b""
+        except (OSError, subprocess.TimeoutExpired):
+            frame_bytes = b""
+
         lines.extend([f"## {format_md_time(items[0].start)} · {focus.text[:60]}", ""])
         pos = items.index(focus) + 1
         lines.extend([" ".join(item.text for item in items[:pos]), ""])
-        if capture.returncode == 0 and capture.stdout:
-            frame.write_bytes(capture.stdout)
+        if frame_bytes:
+            images.mkdir(parents=True, exist_ok=True)
+            frame.write_bytes(frame_bytes)
             lines.extend([f"![{stamp} 视频画面](images/{frame.name})", "", f"画面时间 {stamp}", ""])
         else:
             lines.extend([f"画面时间 {stamp}（未能提取此帧）", ""])
         if pos < len(items):
             lines.extend([" ".join(item.text for item in items[pos:]), ""])
-    path.write_text("\n".join(lines), encoding="utf-8")
+
+    if images.is_dir() and not any(images.iterdir()):
+        images.rmdir()
+
+    with path.open("w", encoding="utf-8", newline="\n") as file:
+        file.write("\n".join(lines))
+
+
+def bundle_tutorial_zip(tutorial_md: Path) -> Path:
+    tutorial_bundle = tutorial_md.with_suffix(".zip")
+    with ZipFile(tutorial_bundle, "w") as bundle:
+        bundle.write(tutorial_md, "tutorial.md")
+        content = tutorial_md.read_text(encoding="utf-8")
+        seen: set[str] = set()
+        for name in re.findall(r"^!\[.*?\]\((images/step-[0-9-]+\.jpg)\)$", content, re.MULTILINE):
+            if name in seen:
+                continue
+            seen.add(name)
+            image_path = tutorial_md.parent / name
+            if image_path.is_file():
+                bundle.write(image_path, name)
+    return tutorial_bundle
 
 
 def write_implementation_plan(path: Path, title: str, segments: list[TranscriptSegment]) -> None:
@@ -415,14 +586,20 @@ def process_video(
         extract_audio(video, full_audio)
         if progress:
             progress("split_audio", {"segmentSeconds": segment_seconds})
-        segment_paths = split_audio(full_audio, segment_dir, segment_seconds)
+        segment_paths = split_audio(full_audio, segment_dir, segment_seconds, source_video=video)
     else:
         segment_paths = sorted(segment_dir.glob("part_*.wav"))
 
     if not segment_paths:
         raise RuntimeError(f"No audio segments found in {segment_dir}")
 
-    validate_segment_lengths(segment_paths, segment_seconds)
+    segment_offsets = resolve_segment_offsets(
+        segment_paths=segment_paths,
+        segment_dir=segment_dir,
+        segment_seconds=segment_seconds,
+        video=video,
+        skip_audio=skip_audio,
+    )
 
     segments = transcribe_segments(
         model=whisper_model,
@@ -432,6 +609,7 @@ def process_video(
         beam_size=beam_size,
         vad_filter=vad_filter,
         progress=progress,
+        segment_offsets=segment_offsets,
     )
 
     srt_path = transcript_dir / f"{title}.srt"

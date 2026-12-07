@@ -18,7 +18,9 @@ if str(PROJECT_DIR / "scripts") not in sys.path:
 from transcribe_course import (  # noqa: E402
     DEFAULT_MODEL,
     REQUIRED_MODEL_FILES,
+    bundle_tutorial_zip,
     format_md_time,
+    missing_model_files as check_missing_model_files,
     probe_duration,
     process_video,
     safe_stem,
@@ -34,7 +36,7 @@ SUPPORTED_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv"}
 
 
 def missing_model_files(model_dir: Path = MODEL_DIR) -> list[str]:
-    return [name for name in REQUIRED_MODEL_FILES if not (model_dir / name).is_file()]
+    return check_missing_model_files(model_dir)
 
 
 def model_status() -> str:
@@ -199,14 +201,7 @@ def transcribe_from_ui(
     except Exception as exc:
         raise gr.Error(f"转写失败：{exc}") from exc
 
-    from zipfile import ZipFile
-    import re
-    tutorial_bundle = result.tutorial_md.with_suffix(".zip")
-    with ZipFile(tutorial_bundle, "w") as bundle:
-        bundle.write(result.tutorial_md, "tutorial.md")
-        for name in re.findall(r"^!\[.*?\]\((images/step-[0-9-]+\.jpg)\)$",
-                               result.tutorial_md.read_text(encoding="utf-8"), re.MULTILINE):
-            bundle.write(result.tutorial_md.parent / name, name)
+    tutorial_bundle = bundle_tutorial_zip(result.tutorial_md)
     progress(1.0, desc="处理完成")
     status = (
         "### 处理完成\n"
@@ -228,7 +223,7 @@ def build_app() -> gr.Blocks:
     with gr.Blocks(title="AI 视频转字幕与教程整理") as demo:
         gr.Markdown(
             "# AI 视频转字幕与教程整理\n"
-            "上传一个课程视频，自动检查/下载本地 faster-whisper 模型，生成 SRT 字幕、Markdown 时间轴文稿、详细教程和实施方案。"
+            "上传一个课程视频，自动检查/下载本地 faster-whisper 模型，生成 SRT 字幕、Markdown 时间轴文稿、图文教程和实施方案。"
         )
 
         with gr.Row():
