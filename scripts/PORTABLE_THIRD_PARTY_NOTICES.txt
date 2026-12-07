@@ -1,0 +1,30 @@
+AI Audio Windows Portable - Third-party notices
+
+FFmpeg and FFprobe ship as separate executables with shared libraries.
+The FFmpeg subdirectory contains the license, corresponding source, build
+recipe or supplier materials, and provenance for the included binaries.
+The FFmpeg libraries may be replaced with compatible builds. See
+https://ffmpeg.org/legal.html for the upstream project notices.
+
+Python's license is in ../python/LICENSE.txt. Installed Python packages
+and their versions are recorded in python-packages.txt. Package notices
+are retained in ../python/Lib/site-packages, including the .dist-info
+directories and the notices distributed with NumPy and ONNX Runtime.
+The python subdirectory contains supplemental upstream license texts:
+https://github.com/OpenNMT/CTranslate2/blob/v4.7.1/LICENSE
+https://github.com/google/flatbuffers/blob/v25.12.19/LICENSE
+https://github.com/huggingface/tokenizers/blob/v0.23.3/LICENSE
+https://github.com/tqdm/tqdm/blob/v4.70.1/LICENCE
+
+The MIT-licensed faster-whisper package was adapted for this bundle to
+read the already prepared PCM WAV files without the separate PyAV wheel.
+The exact modification is in prepare_portable_whisper.py.
+
+The NVIDIA CUDA and cuDNN components in the default bundle are licensed
+separately. Their terms accompany the nvidia_* .dist-info directories.
+Use and redistribution are subject to those terms.
+
+Microsoft Visual C++ runtime DLLs used by the Python extensions are
+redistributable components from the build toolchain. The file versions
+are recorded in visual-cpp-runtime.txt. See Microsoft's terms at
+https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files

@@ -237,11 +237,16 @@ dist-portable/AI-Audio-Windows-Portable/
 
 1. 构建 React 前端。
 2. 构建 Tauri release 可执行文件。
-3. 准备 embedded Python runtime。
-4. 安装固定版本的 faster-whisper、CTranslate2、Hugging Face Hub 及 NVIDIA 运行库。构建机可在 `downloads/cuda-wheels/` 放置匹配的 Windows wheel 供 pip 复用。
-5. 下载并复制 `ffmpeg.exe`、`ffprobe.exe`。
-6. 复制本地 engine 和转写脚本。
-7. 创建空的 `models/` 和 `output/` 目录。
+3. 复制本地引擎和转写脚本，创建初始为空的 `models/` 和 `output/` 目录。
+4. 校验 FFmpeg 8.1.4 上游源包的 SHA-256 和签名，再用 Visual Studio x64 C++ Build Tools 构建 LGPL 共享库、`ffmpeg.exe` 和 `ffprobe.exe`。构建机还需要 Git for Windows 自带的 Bash 和 GnuPG。
+5. 准备内置 Python 运行时，并从构建工具链的可再发行目录复制所需的 Visual C++ DLL 到 `python/`。
+6. 安装 faster-whisper、CTranslate2、Hugging Face Hub 及 NVIDIA 运行库。构建机可在 `downloads/cuda-wheels/` 放置匹配的 Windows wheel 供 pip 复用。
+7. 应用 WAV 读取适配并校验内置依赖。
+8. 写入项目 `LICENSE` 和 `THIRD_PARTY_NOTICES/`。其中包含 FFmpeg 对应源码、构建方式和校验值，并记录 Python 依赖版本。
+
+便携包使用 FFmpeg 提取的 16 kHz 单声道 PCM WAV。构建时对 faster-whisper 的读取模块做定向适配，避免 PyAV wheel 引入另一套 FFmpeg。WSL 和独立 Python 环境保持现有依赖安装方式。
+
+替换默认 FFmpeg 时，同时提供 `-FfmpegUrl`、`-FfmpegSha256` 和 `-FfmpegSourceArchive`。替代包需包含 LGPL 共享库、相邻 DLL 和许可全文，源码压缩包需包含与替代二进制对应的源码、补丁、构建脚本及附带组件资料。构建脚本以 URL 和 SHA-256 共同区分二进制缓存，并检查两个工具的许可自报结果。
 
 完整构建先写入 `.cache/portable/stage-<构建标识>/`。发布时，脚本把已有便携目录整体移到 `dist-portable-backups/AI-Audio-Windows-Portable-<构建标识>/`，再将新目录移入正式位置。替换失败时会尝试恢复原目录。旧模型、转写结果和用户自行加入的文件都随旧目录保留。需要复用旧模型时，在新客户端的“模型管理”里选择旧目录下的 `models/`。
 
@@ -251,7 +256,7 @@ dist-portable/AI-Audio-Windows-Portable/
 powershell -ExecutionPolicy Bypass -File scripts/build_windows_portable.ps1 -CudaDllZipUrl "<cuda-dll-zip-url>"
 ```
 
-指定压缩包时，脚本会跳过 NVIDIA wheel 并把压缩包内的 DLL 复制到 `cuda/bin/`。两种方式都仍需要正常的 NVIDIA 显卡驱动。Windows CUDA 转写会在提取音频之前先做一次短样本解码；失败可改用 CPU / int8。
+指定压缩包时，脚本会跳过 NVIDIA wheel 并把压缩包内的 DLL 复制到 `cuda/bin/`。自备 DLL 选项适用于内部调试，正式发行的第三方运行库和许可随默认构建复核。两种方式都需要正常的 NVIDIA 显卡驱动。Windows CUDA 转写会在提取音频之前先做一次短样本解码，失败可改用 CPU / int8。
 
 开发时可在现有目录就地更新客户端、引擎与脚本，沿用已有运行时、模型和输出。该模式不会创建备份，正式发布使用上面的完整构建命令。
 

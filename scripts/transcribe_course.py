@@ -71,9 +71,15 @@ class ProcessResult:
     duration_seconds: float
 
 
+def media_process_flags() -> int:
+    if os.name == "nt" and os.environ.get("AI_AUDIO_DESKTOP") == "1":
+        return subprocess.CREATE_NO_WINDOW
+    return 0
+
+
 def run(command: list[str]) -> None:
     print("+ " + " ".join(command), flush=True)
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, creationflags=media_process_flags())
 
 
 def safe_stem(path: Path) -> str:
@@ -148,6 +154,7 @@ def probe_duration(path: Path) -> float:
         check=True,
         text=True,
         capture_output=True,
+        creationflags=media_process_flags(),
     )
     return float(result.stdout.strip())
 
@@ -466,6 +473,7 @@ def write_video_tutorial(path: Path, video: Path, segments: list[TranscriptSegme
                 ],
                 capture_output=True,
                 timeout=30,
+                creationflags=media_process_flags(),
             )
             frame_bytes = capture.stdout if capture.returncode == 0 and capture.stdout else b""
         except (OSError, subprocess.TimeoutExpired):

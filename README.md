@@ -55,7 +55,7 @@ npm install
 npm run client:portable
 ```
 
-Building the portable client requires the Windows Tauri toolchain: Rust, Cargo, Microsoft C++ Build Tools, and the Windows SDK.
+Building the portable client requires Rust, Cargo, Microsoft x64 C++ Build Tools, the Windows SDK, and Git for Windows with Bash and GnuPG. The package includes the FFmpeg source and license materials under `THIRD_PARTY_NOTICES/`.
 
 Run:
 

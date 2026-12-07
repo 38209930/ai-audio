@@ -60,7 +60,7 @@ type Settings = {
   modelDir: string;
   modelId: string;
   language: string;
-  segmentSeconds: number;
+  segmentSeconds: number | "";
   device: string;
   computeType: string;
 };
@@ -113,9 +113,10 @@ function App() {
   const [message, setMessage] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [downloadBusy, setDownloadBusy] = React.useState("");
+  const [defaultModelDir, setDefaultModelDir] = React.useState("");
   const [result, setResult] = React.useState<TranscribeResult | null>(null);
   const [settings, setSettings] = React.useState<Settings>({
-    modelDir: localStorage.getItem("ai-audio-model-dir") ?? "",
+    modelDir: "",
     modelId: localStorage.getItem("ai-audio-model-id") ?? "large-v3",
     language: "zh",
     segmentSeconds: 600,
@@ -125,6 +126,10 @@ function App() {
 
   const selectedModel = modelStatus?.models.find((item) => item.id === settings.modelId);
 
+  function reportError(action: string, error: unknown) {
+    setMessage(`${action}失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+
   React.useEffect(() => {
     async function boot() {
       try {
@@ -132,13 +137,27 @@ function App() {
           invoke<string>("engine_version"),
           invoke<string>("default_model_dir"),
         ]);
-        const modelDir = settings.modelDir || defaultDir;
+        const storageKey = "ai-audio-custom-model-dir";
+        const legacyKey = "ai-audio-model-dir";
+        const legacy = localStorage.getItem(legacyKey);
+        const legacyDefault = /(?:^|[\\/])AI-Audio-Windows-Portable[\\/]models[\\/]*$/i;
+        const customDir = localStorage.getItem(storageKey) ??
+          (legacy && !legacyDefault.test(legacy) && legacy !== defaultDir ? legacy : "");
+        const available = customDir && await invoke<boolean>("model_directory_exists", { path: customDir });
+        const modelDir = available ? customDir : defaultDir;
         setEngineVersion(version);
+        setDefaultModelDir(defaultDir);
         setSettings((current) => ({ ...current, modelDir }));
-        localStorage.setItem("ai-audio-model-dir", modelDir);
+        localStorage.removeItem(legacyKey);
+        if (available) {
+          localStorage.setItem(storageKey, customDir);
+        } else {
+          localStorage.removeItem(storageKey);
+          if (customDir) setMessage("原模型目录不可用，已切换到当前便携目录的 models。");
+        }
         await Promise.all([refreshGpu(), refreshModels(modelDir)]);
       } catch (error) {
-        setMessage(error instanceof Error ? error.message : String(error));
+        reportError("初始化客户端", error);
       }
     }
     boot();
@@ -156,24 +175,37 @@ function App() {
     setModelStatus(status);
   }
 
-  async function chooseModelDir() {
-    const dir = await open({ directory: true, multiple: false });
-    if (!dir) return;
+  async function changeModelDir(dir: string, custom: boolean) {
+    const status = await invoke<ModelStatus>("model_status", { modelDir: dir });
     setSettings((current) => ({ ...current, modelDir: dir }));
-    localStorage.setItem("ai-audio-model-dir", dir);
-    await refreshModels(dir);
+    setModelStatus(status);
+    if (custom) localStorage.setItem("ai-audio-custom-model-dir", dir);
+    else localStorage.removeItem("ai-audio-custom-model-dir");
+  }
+
+  async function chooseModelDir() {
+    try {
+      const dir = await open({ directory: true, multiple: false });
+      if (dir) await changeModelDir(dir, dir !== defaultModelDir);
+    } catch (error) {
+      reportError("选择模型目录", error);
+    }
   }
 
   async function chooseVideo() {
     setMessage("");
-    const path = await open({
-      multiple: false,
-      filters: [{ name: "Video", extensions: ["mp4", "mkv", "mov", "webm", "avi", "flv"] }],
-    });
-    if (!path) return;
-    const info = await invoke<VideoInfo>("probe_video", { video: path });
-    setVideo(info);
-    setResult(null);
+    try {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "Video", extensions: ["mp4", "mkv", "mov", "webm", "avi", "flv"] }],
+      });
+      if (!path) return;
+      setVideo(null);
+      setResult(null);
+      setVideo(await invoke<VideoInfo>("probe_video", { video: path }));
+    } catch (error) {
+      reportError("读取视频", error);
+    }
   }
 
   async function downloadModel(modelId: string) {
@@ -195,6 +227,12 @@ function App() {
       setMessage("请先选择视频文件。");
       return;
     }
+    const { segmentSeconds } = settings;
+    if (segmentSeconds === "" || !Number.isInteger(segmentSeconds) ||
+      segmentSeconds < 1 || segmentSeconds > 600) {
+      setMessage("切片秒数须为 1 至 600 的整数。");
+      return;
+    }
     if (!selectedModel?.ready) {
       setPage("models");
       setMessage("当前模型不完整，请先下载或手动放入模型文件。");
@@ -210,7 +248,7 @@ function App() {
           modelDir: settings.modelDir,
           modelId: settings.modelId,
           language: settings.language,
-          segmentSeconds: settings.segmentSeconds,
+          segmentSeconds,
           device: settings.device,
           computeType: settings.computeType,
         },
@@ -266,8 +304,8 @@ function App() {
             modelStatus={modelStatus}
             selectedModel={selectedModel}
             lastOutput={result?.result.outputDir}
-            onRefreshGpu={refreshGpu}
-            onRefreshModels={() => refreshModels()}
+            onRefreshGpu={() => refreshGpu().catch((error) => reportError("刷新硬件", error))}
+            onRefreshModels={() => refreshModels().catch((error) => reportError("扫描模型", error))}
             onOpenModels={() => setPage("models")}
           />
         )}
@@ -281,6 +319,7 @@ function App() {
             onChooseVideo={chooseVideo}
             onTranscribe={transcribe}
             onStableMode={setStableMode}
+            onOpenOutput={(path) => invoke("open_output_dir", { path }).catch((error) => reportError("打开输出目录", error))}
             onSetting={updateSetting}
           />
         )}
@@ -290,7 +329,9 @@ function App() {
             settings={settings}
             downloadBusy={downloadBusy}
             onChooseDir={chooseModelDir}
-            onRefresh={() => refreshModels()}
+            onRefresh={() => refreshModels().catch((error) => reportError("扫描模型", error))}
+            onResetDir={defaultModelDir ? () => changeModelDir(defaultModelDir, false).catch((error) => reportError("恢复模型目录", error)) : undefined}
+            onOpenLink={(url) => invoke("open_model_link", { url }).catch((error) => reportError("打开下载页", error))}
             onDownload={downloadModel}
             onModel={(modelId) => updateSetting("modelId", modelId)}
           />
@@ -354,6 +395,7 @@ function Tasks({
   onChooseVideo,
   onTranscribe,
   onStableMode,
+  onOpenOutput,
   onSetting,
 }: {
   busy: boolean;
@@ -364,6 +406,7 @@ function Tasks({
   onChooseVideo: () => void;
   onTranscribe: () => void;
   onStableMode: (enabled: boolean) => void;
+  onOpenOutput: (path: string) => void;
   onSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 }) {
   const canRun = !!video && !!selectedModel?.ready && !busy;
@@ -400,11 +443,11 @@ function Tasks({
           <label>切片秒数</label>
           <input
             type="number"
-            min={60}
+            min={1}
             max={600}
-            step={60}
+            step={1}
             value={settings.segmentSeconds}
-            onChange={(event) => onSetting("segmentSeconds", Number(event.target.value))}
+            onChange={(event) => onSetting("segmentSeconds", event.target.value === "" ? "" : event.target.valueAsNumber)}
             disabled={busy}
           />
           <label>设备</label>
@@ -421,7 +464,10 @@ function Tasks({
             <option value="float32">float32</option>
           </select>
           <label className="checkbox-row">
-            <input type="checkbox" onChange={(event) => onStableMode(event.target.checked)} disabled={busy} />
+            <input type="checkbox"
+              checked={settings.segmentSeconds === 300 &&
+                settings.computeType === (settings.device === "cpu" ? "int8" : "int8_float16")}
+              onChange={(event) => onStableMode(event.target.checked)} disabled={busy} />
             稳定模式
           </label>
           <button className="primary wide" onClick={onTranscribe} disabled={!canRun}>
@@ -429,16 +475,16 @@ function Tasks({
           </button>
         </div>
       </div>
-      {result && <ResultPanel result={result} />}
+      {result && <ResultPanel result={result} onOpenOutput={onOpenOutput} />}
     </section>
   );
 }
 
-function ResultPanel({ result }: { result: TranscribeResult }) {
+function ResultPanel({ result, onOpenOutput }: { result: TranscribeResult; onOpenOutput: (path: string) => void }) {
   return (
     <div className="settings-panel result-panel">
       <h2>输出文件</h2>
-      <PathBox title="输出目录" path={result.result.outputDir} openable />
+      <PathBox title="输出目录" path={result.result.outputDir} onOpen={onOpenOutput} />
       <div className="file-grid">
         <PathBox title="SRT 字幕" path={result.result.srt} />
         <PathBox title="MD 时间轴文稿" path={result.result.transcriptMd} />
@@ -462,6 +508,8 @@ function Models({
   downloadBusy,
   onChooseDir,
   onRefresh,
+  onResetDir,
+  onOpenLink,
   onDownload,
   onModel,
 }: {
@@ -470,6 +518,8 @@ function Models({
   downloadBusy: string;
   onChooseDir: () => void;
   onRefresh: () => void;
+  onResetDir?: () => void;
+  onOpenLink: (url: string) => void;
   onDownload: (modelId: string) => void;
   onModel: (modelId: string) => void;
 }) {
@@ -480,8 +530,9 @@ function Models({
       <div className="settings-panel">
         <h2>模型目录</h2>
         <PathBox title="当前目录" path={settings.modelDir} />
-        <button onClick={onChooseDir}>选择模型目录</button>
-        <button onClick={onRefresh}>重新扫描</button>
+        <button onClick={onChooseDir} disabled={!onResetDir || !!downloadBusy}>选择模型目录</button>
+        <button onClick={onResetDir} disabled={!onResetDir || !!downloadBusy}>恢复默认模型目录</button>
+        <button onClick={onRefresh} disabled={!settings.modelDir || !!downloadBusy}>重新扫描</button>
       </div>
       <div className="model-list">
         {(status?.models ?? []).map((model) => (
@@ -513,8 +564,8 @@ function Models({
               <button className="primary" onClick={() => onDownload(model.id)} disabled={!!downloadBusy}>
                 {downloadBusy === model.id ? "下载中..." : "下载到指定目录"}
               </button>
-              <a href={model.mirrorUrl} target="_blank" rel="noreferrer">镜像下载页</a>
-              <a href={model.originalUrl} target="_blank" rel="noreferrer">Hugging Face</a>
+              <button onClick={() => onOpenLink(model.mirrorUrl)}>镜像下载页</button>
+              <button onClick={() => onOpenLink(model.originalUrl)}>Hugging Face</button>
             </div>
           </article>
         ))}
@@ -587,15 +638,12 @@ function QrCard({ title, src }: { title: string; src?: string }) {
   );
 }
 
-function PathBox({ title, path, openable = false }: { title: string; path: string; openable?: boolean }) {
-  async function open() {
-    await invoke("open_output_dir", { path });
-  }
+function PathBox({ title, path, onOpen }: { title: string; path: string; onOpen?: (path: string) => void }) {
   return (
     <div className="path-box">
       <strong>{title}</strong>
       <span>{path}</span>
-      {openable && <button onClick={open}>打开目录</button>}
+      {onOpen && <button onClick={() => onOpen(path)}>打开目录</button>}
     </div>
   );
 }

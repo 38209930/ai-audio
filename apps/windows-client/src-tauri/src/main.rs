@@ -1,7 +1,12 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use tauri_plugin_shell::ShellExt;
 
 #[derive(Debug, Serialize)]
 struct CommandResult {
@@ -73,8 +78,11 @@ fn engine_path(root: &Path) -> PathBuf {
 
 fn build_engine_command(root: &Path) -> Command {
     let mut command = Command::new(python_path(root));
+    #[cfg(windows)]
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     command.arg(engine_path(root));
     command.current_dir(root);
+    command.env("AI_AUDIO_DESKTOP", "1");
     let ffmpeg_dir = root.join("ffmpeg").join("bin");
     if ffmpeg_dir.is_dir() {
         command.env("AI_AUDIO_FFMPEG_DIR", ffmpeg_dir);
@@ -115,6 +123,11 @@ fn engine_version() -> Result<String, String> {
 #[tauri::command]
 fn default_model_dir() -> Result<String, String> {
     Ok(runtime_root()?.join("models").to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn model_directory_exists(path: String) -> bool {
+    Path::new(&path).is_dir()
 }
 
 #[tauri::command]
@@ -221,11 +234,29 @@ async fn transcribe_video(options: TranscribeOptions) -> Result<TranscribeResult
 
 #[tauri::command]
 fn open_output_dir(path: String) -> Result<(), String> {
+    if !Path::new(&path).is_dir() {
+        return Err("输出目录不存在或已移动。".to_string());
+    }
     Command::new("explorer")
         .arg(path)
         .spawn()
         .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+#[allow(deprecated)]
+fn open_model_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|_| "模型链接无效。".to_string())?;
+    if parsed.scheme() != "https"
+        || !matches!(parsed.host_str(), Some("huggingface.co" | "hf-mirror.com"))
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return Err("模型链接不在允许的下载站点中。".to_string());
+    }
+    app.shell().open(parsed, None).map_err(|err| err.to_string())
 }
 
 fn main() {
@@ -235,6 +266,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             engine_version,
             default_model_dir,
+            model_directory_exists,
             model_status,
             model_catalog,
             download_model,
@@ -242,6 +274,7 @@ fn main() {
             gpu_status,
             transcribe_video,
             open_output_dir,
+            open_model_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running AI Audio client");

@@ -25,6 +25,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from transcribe_course import (  # noqa: E402
+    media_process_flags,
     DEFAULT_MODEL,
     required_model_files,
     missing_model_files,
@@ -136,11 +137,11 @@ def download_model(args: argparse.Namespace) -> None:
         emit({"event": "download_complete", "modelId": item["id"], "targetDir": str(target), "missingFiles": []})
         return
     target.mkdir(parents=True, exist_ok=True)
-    os.environ["HF_ENDPOINT"] = HF_MIRROR
     emit({"event": "download_start", "modelId": item["id"], "targetDir": str(target)})
     snapshot_download(
         repo_id=item["repo"],
         endpoint=HF_MIRROR,
+        token=False,
         local_dir=target,
         allow_patterns=list(required_model_files(target)),
         max_workers=4,
@@ -180,6 +181,7 @@ def gpu_status(_: argparse.Namespace) -> None:
             check=True,
             text=True,
             capture_output=True,
+            creationflags=media_process_flags(),
         )
         emit({"available": True, "gpus": [line.strip() for line in result.stdout.splitlines() if line.strip()]})
     except Exception as exc:

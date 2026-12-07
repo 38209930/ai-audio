@@ -1,7 +1,9 @@
 ﻿param(
   [string]$PythonVersion = "3.11.9",
   [string]$PythonUrl = "",
-  [string]$FfmpegUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+  [string]$FfmpegUrl = "",
+  [string]$FfmpegSha256 = "",
+  [string]$FfmpegSourceArchive = "",
   [string]$CudaDllZipUrl = "",
   [switch]$SkipRuntimeDownload
 )
@@ -19,6 +21,14 @@ $PortableRoot = if ($SkipRuntimeDownload) { $ReleaseRoot } else { Join-Path $Cac
 $PythonDir = Join-Path $PortableRoot "python"
 $FfmpegDir = Join-Path $PortableRoot "ffmpeg"
 $CudaDir = Join-Path $PortableRoot "cuda"
+$NoticesDir = Join-Path $PortableRoot "THIRD_PARTY_NOTICES"
+
+if ($FfmpegUrl -or $FfmpegSha256 -or $FfmpegSourceArchive) {
+  if (-not $FfmpegUrl -or $FfmpegSha256 -notmatch '^[0-9a-f]{64}$' -or
+      -not (Test-Path -LiteralPath $FfmpegSourceArchive -PathType Leaf)) {
+    throw "Provide -FfmpegUrl, -FfmpegSha256 and a matching complete -FfmpegSourceArchive together."
+  }
+}
 
 if (-not $PythonUrl) {
   $PythonZipName = "python-$PythonVersion-embed-amd64.zip"
@@ -54,29 +64,126 @@ function Publish-PortableDirectory {
   try {
     [IO.Directory]::Move($PortableRoot, $ReleaseRoot)
   } catch {
+    $publishError = $_
     if ($backupPath -and -not (Test-Path -LiteralPath $ReleaseRoot)) {
-      [IO.Directory]::Move($backupPath, $ReleaseRoot)
+      try {
+        [IO.Directory]::Move($backupPath, $ReleaseRoot)
+      } catch {
+        Write-Warning "Could not restore the previous package from ${backupPath}: $_"
+      }
     }
-    throw
+    throw $publishError
   }
 }
 
-function Download-File([string]$Url, [string]$Target) {
-  if (Test-Path $Target) {
+function Get-TextSha256([string]$Value) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Value))).Replace("-", "").ToLowerInvariant()
+  } finally {
+    $sha.Dispose()
+  }
+}
+
+function Get-PortableFileSha256([string]$Path) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($Path)
+  try {
+    return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace("-", "").ToLowerInvariant()
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
+}
+
+function Download-File([string]$Url, [string]$Target, [string]$Sha256 = "") {
+  if ((Test-Path -LiteralPath $Target -PathType Leaf) -and
+      (-not $Sha256 -or (Get-PortableFileSha256 $Target) -eq $Sha256)) {
     return
   }
   Write-Host "Downloading $Url"
-  $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
-  if ($curl) {
-    & $curl.Source -L --retry 5 --retry-delay 5 --connect-timeout 30 -o $Target $Url
-    if ($LASTEXITCODE -eq 0 -and (Test-Path $Target)) {
-      return
+  $partial = "$Target.$BuildId.partial"
+  try {
+    & curl.exe --fail --silent --show-error --location --retry 2 --connect-timeout 20 --max-time 600 -o $partial $Url
+    if ($LASTEXITCODE -ne 0) { throw "Download failed ($LASTEXITCODE): $Url" }
+    if ($Sha256 -and (Get-PortableFileSha256 $partial) -ne $Sha256) {
+      throw "Download SHA-256 mismatch: $Url"
     }
-    Remove-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
+    Move-Item -LiteralPath $partial -Destination $Target -Force
+  } finally {
+    if (Test-Path -LiteralPath $partial -PathType Leaf) { Remove-Item -LiteralPath $partial -Force }
   }
-  Invoke-WebRequest -Uri $Url -OutFile $Target
 }
 
+function Find-VisualStudioPath([string]$RelativePattern) {
+  $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+  & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find $RelativePattern |
+    Where-Object { $_ -notmatch '\\onecore\\' } | Select-Object -First 1
+}
+
+function Install-PortableCppRuntime {
+  $runtimeDll = Find-VisualStudioPath 'VC\Redist\MSVC\**\x64\Microsoft.VC*.CRT\msvcp140.dll'
+  if (-not $runtimeDll) { throw "The Visual Studio x64 C++ redistributable files were not found." }
+  $runtimeDir = Split-Path $runtimeDll
+  $inventory = foreach ($name in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+    $file = Get-Item -LiteralPath (Join-Path $runtimeDir $name)
+    Copy-Item -LiteralPath $file.FullName -Destination $PythonDir -Force
+    "$name $($file.VersionInfo.FileVersion)"
+  }
+  Set-Content -LiteralPath (Join-Path $NoticesDir "visual-cpp-runtime.txt") -Encoding UTF8 -Value $inventory
+}
+
+function Install-PortableFfmpeg {
+  $notice = Join-Path $NoticesDir "FFmpeg"
+  $bin = Join-Path $FfmpegDir "bin"
+  New-Item -ItemType Directory -Force -Path $notice,$bin | Out-Null
+  if ($FfmpegUrl) {
+    $cacheKey = Get-TextSha256 "$FfmpegUrl|${FfmpegSha256}"
+    $ffmpegZip = Join-Path $CacheDir "ffmpeg-$cacheKey.zip"
+    Download-File $FfmpegUrl $ffmpegZip $FfmpegSha256
+    $unpack = Join-Path $PortableRoot ".ffmpeg-unpack"
+    Assert-ProjectPath $unpack
+    Expand-Archive -LiteralPath $ffmpegZip -DestinationPath $unpack
+    $tools = @(Get-ChildItem -LiteralPath $unpack -Recurse -File -Filter "ffmpeg.exe")
+    if ($tools.Count -ne 1) { throw "Expected one ffmpeg.exe in the supplied ZIP." }
+    $upstream = $tools[0].Directory.FullName
+    Copy-Item -LiteralPath $tools[0].FullName,(Join-Path $upstream "ffprobe.exe") -Destination $bin
+    Get-ChildItem -LiteralPath $upstream -File -Filter "*.dll" | Copy-Item -Destination $bin
+    $licenses = @(Get-ChildItem -LiteralPath $unpack -Recurse -File -Include "LICENSE*","COPYING*","NOTICE*")
+    if (-not $licenses.Count) { throw "The supplied FFmpeg ZIP must include its license files." }
+    foreach ($file in $licenses) {
+      $relative = $file.FullName.Substring($unpack.Length + 1)
+      $target = Join-Path (Join-Path $notice "upstream") $relative
+      New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
+      Copy-Item -LiteralPath $file.FullName -Destination $target
+    }
+    Copy-Item -LiteralPath $FfmpegSourceArchive -Destination $notice
+    $sourceHash = Get-PortableFileSha256 (Resolve-Path -LiteralPath $FfmpegSourceArchive).Path
+    Set-Content -LiteralPath (Join-Path $notice "provenance.txt") -Encoding UTF8 -Value @(
+      "Binary archive: $FfmpegUrl", "Binary SHA-256: $FfmpegSha256", "Corresponding source SHA-256: $sourceHash"
+    )
+    Remove-Item -LiteralPath $unpack -Recurse -Force
+  } else {
+    . (Join-Path $PSScriptRoot "build_ffmpeg_windows_lgpl.ps1")
+    Build-PortableFfmpeg $bin $notice
+  }
+
+  foreach ($tool in @("ffmpeg.exe", "ffprobe.exe")) {
+    $exe = Join-Path $bin $tool
+    $versions = & $exe -version
+    if ($LASTEXITCODE -ne 0 -or ($versions -join [Environment]::NewLine) -match '--enable-(gpl|nonfree)(\s|$)' -or
+        -not (Get-ChildItem -LiteralPath $bin -File -Filter "avcodec*.dll")) {
+      throw "Expected a redistributable shared LGPL build of $tool."
+    }
+    $license = & $exe -L
+    if ($LASTEXITCODE -ne 0 -or ($license -join [Environment]::NewLine) -notmatch "Lesser General Public License") {
+      throw "The self-reported license for $tool is not LGPL."
+    }
+    Set-Content -LiteralPath (Join-Path $notice "$tool-version.txt") -Value $versions -Encoding UTF8
+  }
+}
+
+function Build-PortableDirectory {
 Write-Host "Building Tauri executable"
 npm --workspace apps/windows-client run tauri -- build --no-bundle
 if ($LASTEXITCODE -ne 0) { throw "Tauri build failed ($LASTEXITCODE)." }
@@ -106,9 +213,11 @@ Copy-Item (Join-Path $RepoRoot "apps\local-engine\engine_cli.py") (Join-Path $Po
 Copy-Item (Join-Path $RepoRoot "scripts\transcribe_course.py") (Join-Path $PortableRoot "scripts\transcribe_course.py")
 
 if (-not $SkipRuntimeDownload) {
+  Install-PortableFfmpeg
   $PythonZip = Join-Path $CacheDir (Split-Path $PythonUrl -Leaf)
   Download-File $PythonUrl $PythonZip
   Expand-Archive -LiteralPath $PythonZip -DestinationPath $PythonDir -Force
+  Install-PortableCppRuntime
 
   $PthFile = Get-ChildItem -Path $PythonDir -Filter "python*._pth" | Select-Object -First 1
   if ($PthFile) {
@@ -125,7 +234,7 @@ if (-not $SkipRuntimeDownload) {
   if ($LASTEXITCODE -ne 0) { throw "Portable pip bootstrap failed ($LASTEXITCODE)." }
   & (Join-Path $PythonDir "python.exe") -m pip install --upgrade pip
   if ($LASTEXITCODE -ne 0) { throw "Portable pip upgrade failed ($LASTEXITCODE)." }
-  $EnginePackages = @("faster-whisper==1.2.1", "ctranslate2==4.7.1", "huggingface-hub==1.14.0")
+  $EnginePackages = @("ctranslate2==4.7.1", "huggingface-hub==1.14.0", "tokenizers==0.23.3", "onnxruntime<2,>=1.14", "flatbuffers==25.12.19", "tqdm==4.70.1")
   if (-not $CudaDllZipUrl) {
     $EnginePackages += @("nvidia-cublas-cu12==12.9.2.10", "nvidia-cudnn-cu12==9.24.0.43", "nvidia-cuda-nvrtc-cu12==12.9.86")
   }
@@ -135,19 +244,23 @@ if (-not $SkipRuntimeDownload) {
   & (Join-Path $PythonDir "python.exe") -m pip install @PipOptions @EnginePackages
   if ($LASTEXITCODE -ne 0) { throw "Portable engine dependency installation failed ($LASTEXITCODE)." }
 
-  $FfmpegZip = Join-Path $CacheDir "ffmpeg-release-essentials.zip"
-  $FfmpegExtract = Join-Path $PortableRoot ".ffmpeg-unpack"
-  Download-File $FfmpegUrl $FfmpegZip
-  Expand-Archive -LiteralPath $FfmpegZip -DestinationPath $FfmpegExtract -Force
-  $BinDir = Get-ChildItem -Path $FfmpegExtract -Recurse -Directory -Filter "bin" | Select-Object -First 1
-  if (-not $BinDir) {
-    throw "ffmpeg bin directory not found after extracting $FfmpegZip"
-  }
-  New-Item -ItemType Directory -Force -Path (Join-Path $FfmpegDir "bin") | Out-Null
-  Copy-Item (Join-Path $BinDir.FullName "ffmpeg.exe") (Join-Path $FfmpegDir "bin\ffmpeg.exe")
-  Copy-Item (Join-Path $BinDir.FullName "ffprobe.exe") (Join-Path $FfmpegDir "bin\ffprobe.exe")
-  Assert-ProjectPath $FfmpegExtract
-  Remove-Item -LiteralPath $FfmpegExtract -Recurse -Force
+  $portablePython = Join-Path $PythonDir "python.exe"
+  & $portablePython -m pip install --no-deps "faster-whisper==1.2.1"
+  if ($LASTEXITCODE -ne 0) { throw "Portable faster-whisper installation failed ($LASTEXITCODE)." }
+  & $portablePython (Join-Path $PSScriptRoot "prepare_portable_whisper.py")
+  if ($LASTEXITCODE -ne 0) { throw "Portable WAV decoder preparation failed ($LASTEXITCODE)." }
+  & $portablePython -m pip check
+  if ($LASTEXITCODE -ne 0) { throw "Portable Python dependency validation failed ($LASTEXITCODE)." }
+  & $portablePython -c "import faster_whisper; import importlib.util; assert importlib.util.find_spec('av') is None"
+  if ($LASTEXITCODE -ne 0) { throw "Portable decoding dependency check failed ($LASTEXITCODE)." }
+
+  Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE") -Destination $PortableRoot
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot "prepare_portable_whisper.py") -Destination $NoticesDir
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot "PORTABLE_THIRD_PARTY_NOTICES.txt") -Destination $NoticesDir
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot "portable-notices") -Destination (Join-Path $NoticesDir "python") -Recurse
+  & $portablePython -m pip list --format=freeze |
+    Set-Content -LiteralPath (Join-Path $NoticesDir "python-packages.txt") -Encoding UTF8
+  if ($LASTEXITCODE -ne 0) { throw "Portable dependency inventory failed ($LASTEXITCODE)." }
 
   New-Item -ItemType Directory -Force -Path (Join-Path $CudaDir "bin") | Out-Null
   if ($CudaDllZipUrl) {
@@ -185,3 +298,17 @@ if (-not $SkipRuntimeDownload) {
 }
 Write-Host "Portable package created:"
 Write-Host $ReleaseRoot
+}
+
+try {
+  Build-PortableDirectory
+} finally {
+  if (-not $SkipRuntimeDownload -and (Test-Path -LiteralPath $PortableRoot -PathType Container)) {
+    Assert-ProjectPath $PortableRoot
+    try {
+      Remove-Item -LiteralPath $PortableRoot -Recurse -Force
+    } catch {
+      Write-Warning "Could not remove the incomplete staging directory ${PortableRoot}: $_"
+    }
+  }
+}
