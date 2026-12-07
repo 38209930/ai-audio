@@ -25,6 +25,8 @@
 - [阿里云脚本说明](../deploy/aliyun/README.md)：部署脚本、Nginx 模板和环境变量模板。
 - [云端接口冒烟测试](../tests/cloud/README.md)：测试范围及验证码人工验证方式。脚本会产生游客记录和验证码状态，运行前须确认目标环境。
 - [封板修复与工程师交接说明](HANDOFF_RELEASE_FREEZE.zh-CN.md)汇总了加固分支改动、接收复核及云端待验事项。查找 Windows 构建提交、实机转写结果或发行包校验值，请见[封板验收记录](HANDOFF_RELEASE_FREEZE.zh-CN.md#7-windows-封板验收记录)。
+- [第三方封板复核归档](RELEASE_AUDIT_86eec08.zh-CN.md)记录了旧便携包 `de87782` 的审阅结论。
+- [2026-12-07 封板记录](RELEASE_FREEZE_2026-12-07.zh-CN.md)记录当前 Windows 候选包校验值、实机验收和云端上线状态。
 
 ## 产品规划和约束
 
