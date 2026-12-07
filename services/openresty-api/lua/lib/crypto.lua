@@ -2,8 +2,8 @@ local cjson = require "cjson.safe"
 local resty_string = require "resty.string"
 local config = require "lib.config"
 
-local ok_hmac, openssl_hmac = pcall(require, "resty.openssl.hmac")
-local ok_rand, openssl_rand = pcall(require, "resty.openssl.rand")
+local openssl_hmac = require "resty.openssl.hmac"
+local openssl_rand = require "resty.openssl.rand"
 
 local _M = {}
 
@@ -11,59 +11,46 @@ local function to_hex(binary)
   return resty_string.to_hex(binary or "")
 end
 
-local function secure_random_int(min_val, max_val)
-  local span = max_val - min_val + 1
-  if ok_rand and openssl_rand and openssl_rand.bytes and span > 0 then
-    local raw = openssl_rand.bytes(4)
-    if raw and #raw == 4 then
-      local b1, b2, b3, b4 = string.byte(raw, 1, 4)
-      local value = ((b1 * 256 + b2) * 256 + b3) * 256 + b4
-      return min_val + (value % span)
-    end
+local function random_bytes(length)
+  local raw = openssl_rand.bytes(length)
+  if not raw or #raw ~= length then
+    error("Secure random generator unavailable")
   end
-  return math.random(min_val, max_val)
+  return raw
 end
 
 function _M.random_digits(length)
   local chars = {}
   for _ = 1, length do
-    chars[#chars + 1] = tostring(secure_random_int(0, 9))
+    chars[#chars + 1] = tostring(_M.random_index(10) - 1)
   end
   return table.concat(chars)
 end
 
+function _M.random_index(size)
+  local upper = 256 - (256 % size)
+  local byte
+  repeat
+    byte = random_bytes(1):byte()
+  until byte < upper
+  return byte % size + 1
+end
+
 function _M.random_id(prefix)
-  if ok_rand and openssl_rand and openssl_rand.bytes then
-    local raw = openssl_rand.bytes(8)
-    if raw and #raw == 8 then
-      return string.format("%s_%d_%s", prefix, ngx.now() * 1000, to_hex(raw))
-    end
-  end
-  return string.format("%s_%d_%d", prefix, ngx.now() * 1000, math.random(100000, 999999))
+  return string.format("%s_%d_%s", prefix, ngx.now() * 1000, to_hex(random_bytes(16)))
 end
 
 function _M.hmac_hex(value, secret)
   value = tostring(value or "")
   secret = secret or config.secrets.hmac
 
-  if ok_hmac then
-    local h, err = openssl_hmac.new(secret, "sha256")
-    if not h then
-      return nil, err
-    end
-    local ok, update_err = h:update(value)
-    if not ok then
-      return nil, update_err
-    end
-    local digest, final_err = h:final()
-    if not digest then
-      return nil, final_err
-    end
-    return to_hex(digest)
+  local h = openssl_hmac.new(secret, "sha256")
+  local updated = h and h:update(value)
+  local digest = updated and h:final()
+  if not digest then
+    error("HMAC-SHA256 unavailable")
   end
-
-  local digest = ngx.hmac_sha1(secret, value)
-  return (to_hex(digest) .. string.rep("0", 64)):sub(1, 64)
+  return to_hex(digest)
 end
 
 local function base64url(value)

@@ -1,4 +1,31 @@
 local cjson = require "cjson.safe"
+local ffi = require "ffi"
+
+ffi.cdef[[
+  int inet_pton(int af, const char *src, void *dst);
+  const char *inet_ntop(int af, const void *src, char *dst, unsigned int size);
+]]
+
+local function normalized_ip(value)
+  if type(value) ~= "string" or #value > 45 or value:find("[^%x.:]") then
+    return nil
+  end
+  local family = value:find(":", 1, true) and 10 or 2
+  local address = ffi.new("unsigned char[16]")
+  local output = ffi.new("char[46]")
+  if ffi.C.inet_pton(family, value, address) == 1 and ffi.C.inet_ntop(family, address, output, 46) ~= nil then
+    return ffi.string(output)
+  end
+end
+
+local trusted_proxies = {}
+for configured in (os.getenv("TRUSTED_PROXY_IPS") or ""):gmatch("[^,%s]+") do
+  local address = normalized_ip(configured)
+  if not address then
+    error("Invalid IP address in TRUSTED_PROXY_IPS")
+  end
+  trusted_proxies[address] = true
+end
 
 local _M = {}
 
@@ -9,56 +36,23 @@ function _M.json_body()
     return {}
   end
   local decoded, err = cjson.decode(body)
-  if not decoded then
-    return nil, err
+  if type(decoded) ~= "table" then
+    return nil, err or "JSON object required"
   end
   return decoded
 end
 
-local function is_trusted_proxy(ip)
-  if not ip or ip == "" then
-    return false
-  end
-  if ip == "127.0.0.1" or ip == "::1" then
-    return true
-  end
-  local a, b = ip:match("^(%d+)%.(%d+)%.%d+%.%d+$")
-  if not a then
-    return false
-  end
-  local first, second = tonumber(a), tonumber(b)
-  return first == 10 or (first == 172 and second >= 16 and second <= 31) or (first == 192 and second == 168)
-end
-
 function _M.client_ip()
   local remote = ngx.var.remote_addr or "0.0.0.0"
-  if not is_trusted_proxy(remote) then
+  if not trusted_proxies[normalized_ip(remote)] then
     return remote
   end
-  local headers = ngx.req.get_headers()
-  local real_ip = headers["x-real-ip"]
-  if type(real_ip) == "string" and real_ip ~= "" then
-    return real_ip:match("^%s*([^%s,]+)") or remote
-  end
-  local forwarded = headers["x-forwarded-for"]
-  if type(forwarded) == "string" and forwarded ~= "" then
-    local last = nil
-    for item in forwarded:gmatch("[^,]+") do
-      local trimmed = item:match("^%s*(.-)%s*$")
-      if trimmed ~= "" then
-        last = trimmed
-      end
-    end
-    if last then
-      return last
-    end
-  end
-  return remote
+  return normalized_ip(ngx.req.get_headers()["x-real-ip"]) or remote
 end
 
 function _M.bearer_token()
   local auth = ngx.req.get_headers()["authorization"] or ngx.req.get_headers()["Authorization"]
-  if not auth or auth == "" then
+  if type(auth) ~= "string" then
     return nil
   end
   return auth:match("^[Bb]earer%s+(.+)$")

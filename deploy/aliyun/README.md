@@ -32,6 +32,10 @@ smoke-test.sh               写入型 API 冒烟测试（会写入 MySQL guest_t
 
 `.env` 包含密钥和服务器信息，已被 `.gitignore` 忽略，禁止提交。
 
+重启及冒烟脚本需要宿主机有 `python3`。重启脚本等待 `/health` 的 `data.status` 为 `ok`，依赖降级时会在预算内继续检查。冒烟脚本只记录游客登录和验证码图像检查结果。
+
+迁移可从其进程环境成对接收 `MYSQL_MIGRATION_USER` 和 `MYSQL_MIGRATION_PASSWORD`。使用会话内安全注入，迁移凭据不要放进 Compose 的 `.env`。两项都未设置时，脚本使用现有 `MYSQL_USER` 和 `MYSQL_PASSWORD`。
+
 ## 快速部署
 
 ```bash
@@ -69,6 +73,8 @@ REDIS_PORT=6379
 ```text
 API_DOMAIN=<你的 API 域名>
 ```
+
+容器如果经宿主 Nginx 公网反代，按目标拓扑设置 `TRUSTED_PROXY_IPS` 为容器看到的直接反代对端 IP。模板覆盖传入的 `X-Real-IP`、清除 `X-Forwarded-For`，并为 HTTP 和 HTTPS 启用省略客户端 IP 和查询串的访问日志。核查该地址仅供选定反代使用，并核查宿主生效的访问日志配置。
 
 渲染 Nginx：
 
@@ -116,7 +122,7 @@ SMOKE_DEVICE_ID=smoke-device-2 bash deploy/aliyun/smoke-test.sh http://127.0.0.1
 - MySQL 为 `ok`
 - Redis 为 `ok`
 - 游客登录返回 30 天试用 token
-- 验证码 challenge 返回 base64 SVG
+- 验证码 challenge 返回 base64 PNG
 
 ## 短信登录
 

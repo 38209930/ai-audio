@@ -13,7 +13,15 @@ set -a
 source "${ENV_FILE}"
 set +a
 
-export MYSQL_PWD="${MYSQL_PASSWORD}"
+if [[ -n "${MYSQL_MIGRATION_USER:-}" || -n "${MYSQL_MIGRATION_PASSWORD:-}" ]]; then
+  : "${MYSQL_MIGRATION_USER:?Set both MySQL migration credentials}"
+  : "${MYSQL_MIGRATION_PASSWORD:?Set both MySQL migration credentials}"
+  migration_user="${MYSQL_MIGRATION_USER}"
+  migration_password="${MYSQL_MIGRATION_PASSWORD}"
+else
+  migration_user="${MYSQL_USER:?Set a MySQL user}"
+  migration_password="${MYSQL_PASSWORD:?Set a MySQL password}"
+fi
 
 for migration in \
   001_base_schema.sql \
@@ -22,14 +30,13 @@ for migration in \
   004_guest_trials.sql \
   005_align_model_catalog.sql
 do
-  mysql \
+  MYSQL_PWD="${migration_password}" mysql \
     --host="${MYSQL_HOST}" \
     --port="${MYSQL_PORT:-3306}" \
-    --user="${MYSQL_USER}" \
+    --user="${migration_user}" \
     --database="${MYSQL_DATABASE}" \
     --default-character-set=utf8mb4 \
     < "${ROOT_DIR}/db/migrations/${migration}"
 done
 
-unset MYSQL_PWD
 echo "Migrations applied to ${MYSQL_DATABASE}."

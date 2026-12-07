@@ -109,7 +109,7 @@
 ```json
 {
   "challengeId": "cap_xxx",
-  "imageBase64": "data:image/svg+xml;base64,...",
+  "imageBase64": "data:image/png;base64,...",
   "prompt": "请按顺序点击：学 习 工 具",
   "expiresIn": 120
 }
@@ -229,5 +229,5 @@
 - 验证码状态及限流计数使用 Redis；短信发送会消耗一次性 `captchaToken`。
 - 数据库中的手机号和 IP 使用哈希与掩码字段。容器内 OpenResty 使用脱敏 `privacy_minimal` 访问日志格式（不打印客户端原 IP 与查询串）；若前方部署宿主 Nginx 或云负载均衡，仍需单独核查其访问日志配置。
 - `request.lua` 仅在直连来源为本机或私网反代时解析 `X-Real-IP` / `X-Forwarded-For`，避免外网客户端直接伪造请求头绕过 IP 限流。
-- 验证码当前为 SVG 实现（已移除序号明文提示并加固畸形入参校验），服务端 PNG 栅格化列为封板后安全增强项。
+- 验证码在服务端栅格化为 PNG。坐标是图像原始尺寸下的有限 JSON 数值。任意校验失败计入同一挑战的 5 次上限，失败不会延长原有有效期。
 - 不要将手机号、验证码、token、密钥等敏感信息写入日志或测试记录。更多目标约束见[安全与隐私规划](SECURITY_PRIVACY.md)。

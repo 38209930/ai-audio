@@ -19,6 +19,9 @@ if not result then
   if verify_err == "CAPTCHA_USED" then
     return res.err(400, "CAPTCHA_USED", "Captcha challenge already used")
   end
+  if verify_err == "CAPTCHA_UNAVAILABLE" then
+    return res.err(503, verify_err, "Captcha service unavailable")
+  end
   return res.err(400, verify_err or "CAPTCHA_INVALID", "Captcha verification failed")
 end
 

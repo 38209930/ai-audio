@@ -19,7 +19,7 @@ openresty -p services/openresty-api -c conf/nginx.conf -s stop
 ## 路由清单
 
 - `GET /health`：服务与 MySQL/Redis 依赖健康检查（依赖异常时仍返回 HTTP 200，需检查 `data.status`）。
-- `POST /v1/captcha/challenge`：生成图形点选验证码挑战。
+- `POST /v1/captcha/challenge`：生成 PNG 图形点选验证码挑战。
 - `POST /v1/captcha/verify`：校验点击坐标并签发一次性 `captchaToken`。
 - `POST /v1/auth/sms/send`：发送登录短信验证码（需先完成图形验证码校验）。
 - `POST /v1/auth/sms/login`：手机号短信验证码登录。
@@ -58,6 +58,7 @@ bash deploy/aliyun/smoke-test.sh http://127.0.0.1:8080
 阿里云 ECS 部署请复制 `deploy/aliyun/env.example` 为 `deploy/aliyun/.env` 后按实际环境填写，严禁提交 `.env`。
 
 - `MYSQL_*`：RDS 或自建 MySQL 连接参数。
+- `TRUSTED_PROXY_IPS`：以逗号分隔的直接反代对端 IP。留空时使用 TCP 对端地址，配置后仅从匹配对端读取反代覆盖写入的 `X-Real-IP`。
 - `REDIS_*`：Redis 连接参数。
 - `HMAC_SECRET`：手机号、IP、验证码哈希签名密钥。
 - `JWT_SECRET`：登录会话 JWT 签名密钥。

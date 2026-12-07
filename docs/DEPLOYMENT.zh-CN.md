@@ -94,7 +94,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ai_audio.* TO 'ai_audio_api'@'%';
 FLUSH PRIVILEGES;
 ```
 
-**注意迁移权限**：`001_base_schema.sql` 与 `004_guest_trials.sql` 包含 `CREATE TABLE`（DDL），仅具备 DML 权限的 `ai_audio_api` 无法执行建表迁移。首次初始化或新增表结构迁移时，请使用具备 `CREATE, ALTER, INDEX` 权限的运维/迁移账号执行（或临时使用管理员账号执行迁移，运行时 `.env` 仍保持使用最小权限的 `ai_audio_api`）：
+**迁移权限**。`001_base_schema.sql` 与 `004_guest_trials.sql` 含有建表语句。首次初始化和表结构迁移使用具有相应 DDL、DML 权限的独立账号。将 `MYSQL_MIGRATION_USER` 和 `MYSQL_MIGRATION_PASSWORD` 成对注入迁移进程环境。运行时 `.env` 仅保留最小权限的 `ai_audio_api` 凭据。
 
 ```bash
 cd /home/ai-audio/api
@@ -153,7 +153,7 @@ bash deploy/aliyun/restart-api.sh
 
 - 构建 OpenResty 镜像并启动 `ai-audio-openresty` 容器。
 - 调用 `render-nginx-conf.sh`，使用 `sudo` 覆写 `/etc/nginx/conf.d/ai-audio-api.conf` 并重载宿主 Nginx（执行前确认已有配置无需保留定制改动）。
-- 默认执行只读本机 `/health` 检查并校验 `status=ok`（不会写入 MySQL/Redis，也不会因 `smoke-device` 30 天过期阻断重启）；仅在显式追加 `--with-smoke-test` 时才会运行写入型 `smoke-test.sh`。
+- 默认用宿主机 `python3` 校验只读本机 `/health` 中的 `data.status`，依赖降级期间继续重试。显式追加 `--with-smoke-test` 才会运行写入型 `smoke-test.sh`。
 
 手动查看状态：
 
@@ -165,7 +165,7 @@ docker logs --tail 100 ai-audio-openresty
 
 ## 7. HTTPS 和域名
 
-模板默认引用以下示例证书路径，正式部署前请先编辑 `deploy/aliyun/nginx-https.example.conf` 替换为目标域名的实际证书，并按合规要求核查宿主 Nginx 的 `access_log` 配置（容器内 OpenResty 已采用不打印原 IP 的脱敏访问日志，但宿主 Nginx 默认仍会记录客户端 IP）：
+模板默认引用以下示例证书路径。部署前在 `deploy/aliyun/nginx-https.example.conf` 填入目标域名的证书路径。模板已为 HTTP 和 HTTPS 启用脱敏访问日志，部署时仍须核查宿主与容器生效的配置。
 
 ```text
 /home/ssl/ccun.net.pem
@@ -217,7 +217,7 @@ bash deploy/aliyun/smoke-test.sh http://127.0.0.1:8080
 - `/v1/models/catalog` 使用 MySQL 数据源。
 - `/v1/versions/check` 使用 MySQL 数据源。
 - `/v1/auth/guest/login` 返回游客 token。
-- `/v1/captcha/challenge` 返回 base64 SVG 验证码。
+- `/v1/captcha/challenge` 返回 base64 PNG 验证码。
 
 公网验证：
 

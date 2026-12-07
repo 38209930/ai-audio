@@ -31,6 +31,9 @@ local ip_hash = privacy.ip_hash(ip)
 
 local token_record, token_err = captcha.consume_token(body.captchaToken)
 if not token_record then
+  if token_err == "CAPTCHA_UNAVAILABLE" then
+    return res.err(503, token_err, "Captcha service unavailable")
+  end
   return res.err(403, token_err or "CAPTCHA_TOKEN_INVALID", "Captcha token is invalid or expired")
 end
 if token_record.phoneHash ~= phone_hash or token_record.ipHash ~= ip_hash then

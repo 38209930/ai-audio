@@ -15,6 +15,8 @@ for arg in "$@"; do
   esac
 done
 
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required to validate readiness." >&2; exit 1; }
+
 APP_DIR="${APP_DIR:-/home/ai-audio/api}"
 cd "${APP_DIR}/deploy/aliyun"
 
@@ -30,25 +32,28 @@ if [[ -f "${APP_DIR}/deploy/aliyun/render-nginx-conf.sh" ]]; then
 fi
 
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8080/health}"
-HEALTH_BODY=""
-for _ in $(seq 1 15); do
-  if HEALTH_BODY="$(curl -fsS "${HEALTH_URL}" 2>/dev/null)"; then
+READY=0
+for ((attempt = 1; attempt <= 15; attempt++)); do
+  if curl -fsS --max-time 5 "${HEALTH_URL}" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    response = json.load(sys.stdin)
+    ready = response.get("data", {}).get("status") == "ok"
+except (AttributeError, ValueError):
+    ready = False
+raise SystemExit(0 if ready else 1)
+'; then
+    READY=1
     break
   fi
-  sleep 1
+  if ((attempt < 15)); then sleep 1; fi
 done
 
-if [[ -z "${HEALTH_BODY}" ]]; then
-  echo "Health check failed: ${HEALTH_URL} unreachable." >&2
+if [[ "${READY}" -ne 1 ]]; then
+  echo "API did not become ready after 15 attempts. Check HTTP, MySQL and Redis." >&2
   exit 1
 fi
-
-echo "== health =="
-echo "${HEALTH_BODY}"
-if [[ "${HEALTH_BODY}" != *'"status":"ok"'* ]]; then
-  echo "Health check degraded: check MySQL and Redis dependencies." >&2
-  exit 1
-fi
+echo "API is ready."
 
 if [[ "${WITH_SMOKE_TEST}" -eq 1 ]]; then
   bash "${APP_DIR}/deploy/aliyun/smoke-test.sh" "http://127.0.0.1:8080"
