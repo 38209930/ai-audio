@@ -14,6 +14,7 @@
 - [当前架构与边界](product/ARCHITECTURE.md)：已实现的本地调用链、文件和网络边界，以及尚未实现的规划。
 - [本地引擎说明](../apps/local-engine/README.md)：引擎子命令、客户端通信方式和输出约定。
 - [Windows 客户端说明](../apps/windows-client/README.md)：Tauri 开发、便携包构建和运行要求。
+- [macOS 客户端开工说明](HANDOFF_MACOS.zh-CN.md)记录 Apple Silicon 首阶段交付、现有能力复用与实机验收范围。
 - [云端 API 契约](product/API_CONTRACT.md)：响应结构、各接口和已知实现限制。
 - [OpenResty 服务说明](../services/openresty-api/README.md)：服务路由、本地 Docker 栈和环境变量类别。
 - [数据库说明](../db/README.md)：迁移顺序与数据边界。
