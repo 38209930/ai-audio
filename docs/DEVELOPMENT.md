@@ -25,9 +25,9 @@ docs                      用户、开发、部署和产品文档
 5. 将片段时间轴偏移合并成全局时间轴。
 6. 根据字幕时间和操作词从视频抽帧，输出 SRT、Markdown 时间轴文稿、图文教程及实施方案草稿。
 
-Web UI 将教程和引用的图片打成 ZIP；桌面客户端和 CLI 在输出目录中生成 `analysis/tutorial.md`，有字幕时还会创建 `analysis/images/`。截图提取失败会保留时间提示。无字幕时回退为文本教程；这些产物仍需人工核对。
+Web UI 将教程和引用的图片打成 ZIP；桌面客户端和 CLI 在输出目录中生成 `analysis/tutorial.md`，有成功截图时会创建 `analysis/images/`。重跑或无字幕回退时会自动清理旧 `step-*.jpg` 和陈旧 `tutorial.zip`，避免新旧产物混杂。截图提取失败（含 `ffmpeg` 缺失或超时）会降级保留时间提示；无字幕时回退为文本教程。这些产物仍需人工核对。
 
-输入文件名会经 `safe_stem` 规范化并用于默认输出路径。规范化结果相同的任务会共用目录，重跑时覆盖结果并替换音频切片；调用方需要事先隔离或备份结果。具体操作见[使用说明](USAGE.zh-CN.md#7-输出文件说明)。
+输入文件名经 `safe_stem` 规范化并用于默认输出路径：纯 ASCII 名称保持原样，含中文或被剥离字符的名称追加 8 位确定性短哈希以防目录碰撞。`split_audio` 会写入 `audio/segments/manifest.json` 记录来源视频与真实切片时长，`--skip-audio` 复用时会校验一致性并按真实时长累计时间偏移。具体操作见[使用说明](USAGE.zh-CN.md#7-输出文件说明)。
 
 云端 API：
 
@@ -43,7 +43,7 @@ Web UI 将教程和引用的图片打成 ZIP；桌面客户端和 CLI 在输出�
 - Windows 便携客户端使用 Tauri + React。
 - 客户端通过 Tauri command 调用本地 Python engine。
 - 当前便携版默认本地免登录，云端登录能力保留为后续商业版能力。
-- `transcribe_video` 等待引擎进程结束后解析输出行中的 JSON 事件，并非实时流式推送；普通日志可能与 JSON 行混合。
+- `transcribe_video`、`download_model` 等耗时 Tauri 命令已使用异步 `spawn_blocking` 在后台线程执行（不阻塞 UI 线程），在引擎进程结束后解析输出行中的 JSON 事件，并非实时流式推送；普通日志可能与 JSON 行混合。
 
 当前组件调用链及规划边界见[架构文档](product/ARCHITECTURE.md)，引擎子命令见[本地引擎说明](../apps/local-engine/README.md)。
 
@@ -127,7 +127,7 @@ services/openresty-api/
 - 所有响应包含 `ok`、`data`、`error`、`requestId`。
 - MySQL 连接配置来自环境变量。
 - Redis 用于验证码、验证码 token、限流和短期状态。
-- 手机号、IP、验证码、API Key 不得写入日志明文。
+- 手机号、IP、验证码、API Key 不得写入应用日志明文；容器 OpenResty 已配置脱敏 `privacy_minimal` 访问日志（不打印原 IP），部署宿主 Nginx 或云反代时仍需单独核查其访问日志配置。
 - `.env` 不提交仓库。
 
 主要接口见：
@@ -158,6 +158,7 @@ db/migrations/
 - `002_seed_model_catalog.sql`
 - `003_seed_app_versions.sql`
 - `004_guest_trials.sql`
+- `005_align_model_catalog.sql`
 
 新增迁移规则：
 
@@ -193,7 +194,9 @@ Tauri 后端会优先从便携版运行目录查找：
 ```text
 python/python.exe
 engine/engine_cli.py
+scripts/transcribe_course.py
 ffmpeg/bin/
+cuda/bin/
 models/
 output/
 ```
@@ -254,10 +257,11 @@ powershell -ExecutionPolicy Bypass -File scripts/build_windows_portable.ps1 -Ski
 
 ## 9. 验证命令
 
-Python 编译检查：
+Python 编译与单元测试检查：
 
 ```bash
 python -m py_compile scripts/transcribe_course.py scripts/app.py apps/local-engine/engine_cli.py
+python -m unittest discover -s tests -v
 ```
 
 Windows 客户端构建：
@@ -304,5 +308,6 @@ bash deploy/aliyun/smoke-test.sh http://127.0.0.1:8080
 - 手机号短信登录在短信资料未配置前不可用。
 - 教程和实施方案是规则化草稿，正式使用前建议人工修订。
 - 云端 `/v1/auth/refresh` 当前返回 `NOT_IMPLEMENTED`，客户端本地转写不依赖该接口。
-- 云端备用模型清单与本地引擎的模型文件清单可能不一致，模型准备以客户端本地检查结果为准。
+- 云端模型目录已通过 `005_align_model_catalog.sql` 与备用清单对齐本地引擎（`large-v3`、`medium`、`small`）；在已部署环境执行该迁移前，便携客户端模型准备仍以本地“模型管理”检查结果为准。
+- 图形点选验证码当前仍以 SVG 下发，服务端栅格图（PNG）化留待封板后迭代。
 - macOS DMG 尚未开始实现。

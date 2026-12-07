@@ -118,85 +118,105 @@ fn default_model_dir() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn model_status(model_dir: String) -> Result<Value, String> {
-    run_engine_json(&["model-status", "--model-dir", &model_dir])
+async fn model_status(model_dir: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_engine_json(&["model-status", "--model-dir", &model_dir])
+    })
+    .await
+    .map_err(|err| format!("后台任务异常中止：{err}"))?
 }
 
 #[tauri::command]
-fn model_catalog(model_dir: String) -> Result<Value, String> {
-    run_engine_json(&["model-catalog", "--model-dir", &model_dir])
+async fn model_catalog(model_dir: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_engine_json(&["model-catalog", "--model-dir", &model_dir])
+    })
+    .await
+    .map_err(|err| format!("后台任务异常中止：{err}"))?
 }
 
 #[tauri::command]
-fn download_model(model_dir: String, model_id: String) -> Result<Vec<Value>, String> {
-    let root = runtime_root()?;
-    let output = build_engine_command(&root)
-        .args(["download-model", "--model-dir", &model_dir, "--model-id", &model_id])
-        .output()
-        .map_err(|err| err.to_string())?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if !output.status.success() {
-        return Err(if stderr.is_empty() { stdout.trim().to_string() } else { stderr });
-    }
-    Ok(stdout
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect())
+async fn download_model(model_dir: String, model_id: String) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = runtime_root()?;
+        let output = build_engine_command(&root)
+            .args(["download-model", "--model-dir", &model_dir, "--model-id", &model_id])
+            .output()
+            .map_err(|err| err.to_string())?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !output.status.success() {
+            return Err(if stderr.is_empty() { stdout.trim().to_string() } else { stderr });
+        }
+        Ok(stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect())
+    })
+    .await
+    .map_err(|err| format!("后台任务异常中止：{err}"))?
 }
 
 #[tauri::command]
-fn probe_video(video: String) -> Result<Value, String> {
-    run_engine_json(&["probe", &video])
+async fn probe_video(video: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || run_engine_json(&["probe", &video]))
+        .await
+        .map_err(|err| format!("后台任务异常中止：{err}"))?
 }
 
 #[tauri::command]
-fn gpu_status() -> Result<Value, String> {
-    run_engine_json(&["gpu-status"])
+async fn gpu_status() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| run_engine_json(&["gpu-status"]))
+        .await
+        .map_err(|err| format!("后台任务异常中止：{err}"))?
 }
 
 #[tauri::command]
-fn transcribe_video(options: TranscribeOptions) -> Result<TranscribeResult, String> {
-    let root = runtime_root()?;
-    let output = build_engine_command(&root)
-        .args([
-            "transcribe",
-            &options.video,
-            "--model-dir",
-            &options.model_dir,
-            "--model-id",
-            &options.model_id,
-            "--language",
-            &options.language,
-            "--segment-seconds",
-            &options.segment_seconds.to_string(),
-            "--device",
-            &options.device,
-            "--compute-type",
-            &options.compute_type,
-            "--jsonl",
-        ])
-        .output()
-        .map_err(|err| err.to_string())?;
+async fn transcribe_video(options: TranscribeOptions) -> Result<TranscribeResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = runtime_root()?;
+        let output = build_engine_command(&root)
+            .args([
+                "transcribe",
+                &options.video,
+                "--model-dir",
+                &options.model_dir,
+                "--model-id",
+                &options.model_id,
+                "--language",
+                &options.language,
+                "--segment-seconds",
+                &options.segment_seconds.to_string(),
+                "--device",
+                &options.device,
+                "--compute-type",
+                &options.compute_type,
+                "--jsonl",
+            ])
+            .output()
+            .map_err(|err| err.to_string())?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if !output.status.success() {
-        return Err(if stderr.is_empty() { stdout.trim().to_string() } else { stderr });
-    }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !output.status.success() {
+            return Err(if stderr.is_empty() { stdout.trim().to_string() } else { stderr });
+        }
 
-    let log: Vec<Value> = stdout
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect();
-    let result = log
-        .iter()
-        .rev()
-        .find(|item| item.get("event").and_then(Value::as_str) == Some("complete"))
-        .cloned()
-        .ok_or_else(|| "转写完成，但没有收到结果信息。".to_string())?;
+        let log: Vec<Value> = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect();
+        let result = log
+            .iter()
+            .rev()
+            .find(|item| item.get("event").and_then(Value::as_str) == Some("complete"))
+            .cloned()
+            .ok_or_else(|| "转写完成，但没有收到结果信息。".to_string())?;
 
-    Ok(TranscribeResult { result, log, stderr })
+        Ok(TranscribeResult { result, log, stderr })
+    })
+    .await
+    .map_err(|err| format!("后台任务异常中止：{err}"))?
 }
 
 #[tauri::command]

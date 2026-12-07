@@ -43,6 +43,10 @@ if payload.type == "guest" then
   })
 end
 
+if payload.type ~= "access" then
+  return res.err(401, "TOKEN_TYPE_INVALID", "Access token is required")
+end
+
 local rows, select_err = mysql.query(string.format([[
   SELECT public_id, phone_mask, status
   FROM users

@@ -1,12 +1,12 @@
 # AI Audio 部署文档
 
-本文档说明如何把 OpenResty/Lua 云端 API 部署到阿里云 ECS。当前部署已按以下约定整理：
+本文档说明如何把 OpenResty/Lua 云端 API 部署到阿里云 ECS。以下路径和证书名称为默认示例约定，部署前须按目标服务器与域名核对替换：
 
 - 项目目录：`/home/ai-audio/api`
 - API 容器监听：`127.0.0.1:8080`
 - 对外 HTTPS：Nginx 反向代理到 `127.0.0.1:8080`
-- SSL 证书：`/home/ssl/ccun.net.pem`
-- SSL 私钥：`/home/ssl/ccun.net.key`
+- SSL 证书示例：`/home/ssl/ccun.net.pem`（按实际域名替换）
+- SSL 私钥示例：`/home/ssl/ccun.net.key`（按实际域名替换）
 - Redis 推荐：ECS 本机 Redis，容器通过 Docker 网关访问 `172.17.0.1:6379`
 
 ## 1. 服务器准备
@@ -85,7 +85,7 @@ SMS_DRY_RUN=false
 
 ## 4. MySQL 初始化
 
-创建数据库和用户：
+创建数据库及**运行时应用账号**（最小权限，仅 DML）：
 
 ```sql
 CREATE DATABASE ai_audio CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -94,19 +94,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ai_audio.* TO 'ai_audio_api'@'%';
 FLUSH PRIVILEGES;
 ```
 
-执行迁移：
+**注意迁移权限**：`001_base_schema.sql` 与 `004_guest_trials.sql` 包含 `CREATE TABLE`（DDL），仅具备 DML 权限的 `ai_audio_api` 无法执行建表迁移。首次初始化或新增表结构迁移时，请使用具备 `CREATE, ALTER, INDEX` 权限的运维/迁移账号执行（或临时使用管理员账号执行迁移，运行时 `.env` 仍保持使用最小权限的 `ai_audio_api`）：
 
 ```bash
 cd /home/ai-audio/api
 bash deploy/aliyun/apply-migrations.sh
 ```
 
-迁移包含：
+迁移包含（按顺序 `001`~`005`）：
 
-- 基础用户、验证码、设备、模型、版本表。
-- 模型清单种子数据。
-- 版本种子数据。
-- 游客 30 天试用表。
+- `001_base_schema.sql`：基础用户、验证码、设备、模型、版本表。
+- `002_seed_model_catalog.sql`：模型清单初始种子数据。
+- `003_seed_app_versions.sql`：版本种子数据。
+- `004_guest_trials.sql`：游客 30 天试用表。
+- `005_align_model_catalog.sql`：对齐 `medium` 文件要求并补齐 `small` 模型记录。
 
 ## 5. Redis 配置
 
@@ -150,10 +151,9 @@ bash deploy/aliyun/restart-api.sh
 
 该脚本会：
 
-- 构建 OpenResty 镜像。
-- 启动 `ai-audio-openresty` 容器。
-- 渲染 Nginx HTTPS 配置。
-- 执行本机 smoke test。
+- 构建 OpenResty 镜像并启动 `ai-audio-openresty` 容器。
+- 调用 `render-nginx-conf.sh`，使用 `sudo` 覆写 `/etc/nginx/conf.d/ai-audio-api.conf` 并重载宿主 Nginx（执行前确认已有配置无需保留定制改动）。
+- 默认执行只读本机 `/health` 检查并校验 `status=ok`（不会写入 MySQL/Redis，也不会因 `smoke-device` 30 天过期阻断重启）；仅在显式追加 `--with-smoke-test` 时才会运行写入型 `smoke-test.sh`。
 
 手动查看状态：
 
@@ -165,7 +165,7 @@ docker logs --tail 100 ai-audio-openresty
 
 ## 7. HTTPS 和域名
 
-证书文件：
+模板默认引用以下示例证书路径，正式部署前请先编辑 `deploy/aliyun/nginx-https.example.conf` 替换为目标域名的实际证书，并按合规要求核查宿主 Nginx 的 `access_log` 配置（容器内 OpenResty 已采用不打印原 IP 的脱敏访问日志，但宿主 Nginx 默认仍会记录客户端 IP）：
 
 ```text
 /home/ssl/ccun.net.pem
@@ -200,7 +200,7 @@ curl -k -fsS --resolve <API_DOMAIN>:443:127.0.0.1 https://<API_DOMAIN>/health
 
 ## 8. 验收测试
 
-以下 smoke test 不只是只读检查：它使用固定设备 ID 发起游客登录，可能新增或更新 MySQL 记录，并创建验证码和限流等 Redis 状态。执行前请确认目标环境及写入范围已获授权；只需检查存活和依赖状态时可单独请求 `/health`。
+以下 smoke test 不只是只读检查：它使用 `SMOKE_DEVICE_ID`（默认 `smoke-device`）发起游客登录，可能新增或更新 MySQL 记录，并创建验证码和限流等 Redis 状态。执行前请确认目标环境及写入范围已获授权；只需检查存活和依赖状态时可单独请求 `/health`。若默认 `smoke-device` 30 天试用已过期，可通过 `SMOKE_DEVICE_ID=<临时ID>` 覆盖。
 
 本机容器 API：
 

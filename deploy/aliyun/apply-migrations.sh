@@ -13,40 +13,23 @@ set -a
 source "${ENV_FILE}"
 set +a
 
-mysql \
-  --host="${MYSQL_HOST}" \
-  --port="${MYSQL_PORT:-3306}" \
-  --user="${MYSQL_USER}" \
-  --password="${MYSQL_PASSWORD}" \
-  --database="${MYSQL_DATABASE}" \
-  --default-character-set=utf8mb4 \
-  < "${ROOT_DIR}/db/migrations/001_base_schema.sql"
+export MYSQL_PWD="${MYSQL_PASSWORD}"
 
-mysql \
-  --host="${MYSQL_HOST}" \
-  --port="${MYSQL_PORT:-3306}" \
-  --user="${MYSQL_USER}" \
-  --password="${MYSQL_PASSWORD}" \
-  --database="${MYSQL_DATABASE}" \
-  --default-character-set=utf8mb4 \
-  < "${ROOT_DIR}/db/migrations/002_seed_model_catalog.sql"
+for migration in \
+  001_base_schema.sql \
+  002_seed_model_catalog.sql \
+  003_seed_app_versions.sql \
+  004_guest_trials.sql \
+  005_align_model_catalog.sql
+do
+  mysql \
+    --host="${MYSQL_HOST}" \
+    --port="${MYSQL_PORT:-3306}" \
+    --user="${MYSQL_USER}" \
+    --database="${MYSQL_DATABASE}" \
+    --default-character-set=utf8mb4 \
+    < "${ROOT_DIR}/db/migrations/${migration}"
+done
 
-mysql \
-  --host="${MYSQL_HOST}" \
-  --port="${MYSQL_PORT:-3306}" \
-  --user="${MYSQL_USER}" \
-  --password="${MYSQL_PASSWORD}" \
-  --database="${MYSQL_DATABASE}" \
-  --default-character-set=utf8mb4 \
-  < "${ROOT_DIR}/db/migrations/003_seed_app_versions.sql"
-
-mysql \
-  --host="${MYSQL_HOST}" \
-  --port="${MYSQL_PORT:-3306}" \
-  --user="${MYSQL_USER}" \
-  --password="${MYSQL_PASSWORD}" \
-  --database="${MYSQL_DATABASE}" \
-  --default-character-set=utf8mb4 \
-  < "${ROOT_DIR}/db/migrations/004_guest_trials.sql"
-
+unset MYSQL_PWD
 echo "Migrations applied to ${MYSQL_DATABASE}."

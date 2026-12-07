@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$PythonVersion = "3.11.9",
   [string]$PythonUrl = "",
   [string]$FfmpegUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
@@ -135,7 +135,7 @@ if (-not $SkipRuntimeDownload) {
   }
 }
 
-$Readme = @"
+$Readme = @'
 # AI Audio Windows Portable
 
 双击 `AI Audio.exe` 启动。
@@ -146,8 +146,10 @@ $Readme = @"
 2. 下载一个 ASR 模型，或手动把模型文件放入对应目录。
 3. 回到“转写任务”选择视频并开始处理。
 
+转写结果保存在 `output\` 下对应视频目录；复制或分享 `analysis\tutorial.md` 图文教程时，请一并保留同目录的 `analysis\images\` 截图文件夹。
+
 模型文件不会随便携包内置，避免包体过大。
-"@
+'@
 Set-Content -LiteralPath (Join-Path $PortableRoot "README.txt") -Value $Readme -Encoding UTF8
 
 Write-Host "Portable package created:"
