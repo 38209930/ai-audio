@@ -6,14 +6,16 @@
 docs/DEPLOYMENT.zh-CN.md
 ```
 
-## 部署约定
+## 部署约定（示例）
+
+以下路径和证书文件名为默认模板约定，部署到新环境前请按实际服务器和域名核对并替换：
 
 - 项目目录：`/home/ai-audio/api`
 - API 容器：`ai-audio-openresty`
 - 容器监听：`127.0.0.1:8080`
 - HTTPS 入口：ECS Nginx
-- SSL 证书：`/home/ssl/ccun.net.pem`
-- SSL 私钥：`/home/ssl/ccun.net.key`
+- SSL 证书示例：`/home/ssl/ccun.net.pem`（须替换为目标域名证书路径）
+- SSL 私钥示例：`/home/ssl/ccun.net.key`（须替换为目标域名私钥路径）
 - 推荐 Redis：ECS 本机 Redis，`REDIS_HOST=172.17.0.1`
 
 ## 文件说明
@@ -21,11 +23,11 @@ docs/DEPLOYMENT.zh-CN.md
 ```text
 env.example                 环境变量模板，复制为 .env 后填写
 docker-compose.aliyun.yml   OpenResty API 容器编排
-nginx-https.example.conf    Nginx HTTPS 反代模板
-apply-migrations.sh         执行 MySQL migrations
-render-nginx-conf.sh        根据 .env 渲染 Nginx 配置并 reload
-restart-api.sh              构建、重启 API，并执行 smoke test
-smoke-test.sh               本机 API 验收测试
+nginx-https.example.conf    Nginx HTTPS 反代模板（需替换证书路径并核查宿主访问日志）
+apply-migrations.sh         按顺序执行 001~005 MySQL migrations（需 DDL 权限账号）
+render-nginx-conf.sh        使用 sudo 覆写 /etc/nginx/conf.d/ai-audio-api.conf 并 reload Nginx
+restart-api.sh              构建、重启 API、渲染 Nginx 配置，并默认执行只读 /health 检查（加 --with-smoke-test 才运行冒烟测试）
+smoke-test.sh               写入型 API 冒烟测试（会写入 MySQL guest_trials 和 Redis 状态）
 ```
 
 `.env` 包含密钥和服务器信息，已被 `.gitignore` 忽略，禁止提交。
@@ -89,9 +91,23 @@ curl -k -fsS --resolve <API_DOMAIN>:443:127.0.0.1 https://<API_DOMAIN>/health
 
 ## 验收
 
+只读健康检查：
+
+```bash
+curl -fsS http://127.0.0.1:8080/health
+```
+
+如需完整冒烟测试（**注意**：会向 MySQL `guest_trials` 写入 `SMOKE_DEVICE_ID` 记录并向 Redis 写入验证码/限流状态，执行前请确认已获授权）：
+
 ```bash
 cd /home/ai-audio/api
 bash deploy/aliyun/smoke-test.sh http://127.0.0.1:8080
+```
+
+如默认 `smoke-device` 的 30 天试用已过期，可通过环境变量指定其他测试设备 ID：
+
+```bash
+SMOKE_DEVICE_ID=smoke-device-2 bash deploy/aliyun/smoke-test.sh http://127.0.0.1:8080
 ```
 
 验收通过时应满足：
@@ -126,7 +142,7 @@ SMS_DRY_RUN=true
 
 ## 维护
 
-更新并重启：
+更新并重启（注意：`restart-api.sh` 会通过 `render-nginx-conf.sh` 覆写宿主 Nginx 配置并重载 Nginx；默认仅执行只读 `/health` 校验，如需附带写入型冒烟测试请显式追加 `--with-smoke-test`）：
 
 ```bash
 cd /home/ai-audio/api

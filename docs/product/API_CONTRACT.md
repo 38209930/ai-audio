@@ -67,7 +67,7 @@
 
 ## GET /v1/auth/session
 
-需要 `Authorization: Bearer <accessToken>`。
+需要 `Authorization: Bearer <accessToken>`。服务端校验 token 类型，仅接受 `guest` 或 `access` 类型 token，提交 `refreshToken` 会返回 HTTP `401`（`TOKEN_TYPE_INVALID`）。
 
 游客响应 `data` 示例：
 
@@ -202,7 +202,7 @@
 
 ## GET /v1/models/catalog
 
-返回模型元数据和手动下载链接，`data.source` 标识 `mysql` 或 `fallback`。数据库查询失败时返回服务端静态备用清单；该清单与本地引擎的模型清单并非同一来源，备用清单中的文件要求可能不一致。准备便携客户端模型时，以本地“模型管理”检查结果为准。
+返回模型元数据和手动下载链接，`data.source` 标识 `mysql` 或 `fallback`。数据库执行 `005_align_model_catalog.sql` 后，MySQL 目录与服务端静态备用清单均已与本地引擎清单对齐（含 `large-v3`、`medium`、`small` 及对应 `vocabulary.json`/`vocabulary.txt` 要求）。在尚未应用 `005` 迁移的旧库环境中，仍以便携客户端本地“模型管理”检查结果为准。
 
 ## POST /v1/devices/report
 
@@ -227,5 +227,7 @@
 
 - 游客试用按 `deviceId` 在服务端记录，期限为 30 天。
 - 验证码状态及限流计数使用 Redis；短信发送会消耗一次性 `captchaToken`。
-- 数据库中的手机号和 IP 使用哈希与掩码字段。服务端启用了 Nginx 访问日志，默认格式可能包含客户端或代理 IP；部署时需另行核查访问日志和反向代理配置。
+- 数据库中的手机号和 IP 使用哈希与掩码字段。容器内 OpenResty 使用脱敏 `privacy_minimal` 访问日志格式（不打印客户端原 IP 与查询串）；若前方部署宿主 Nginx 或云负载均衡，仍需单独核查其访问日志配置。
+- `request.lua` 仅在直连来源为本机或私网反代时解析 `X-Real-IP` / `X-Forwarded-For`，避免外网客户端直接伪造请求头绕过 IP 限流。
+- 验证码当前为 SVG 实现（已移除序号明文提示并加固畸形入参校验），服务端 PNG 栅格化列为封板后安全增强项。
 - 不要将手机号、验证码、token、密钥等敏感信息写入日志或测试记录。更多目标约束见[安全与隐私规划](SECURITY_PRIVACY.md)。

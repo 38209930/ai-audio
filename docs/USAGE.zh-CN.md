@@ -34,9 +34,12 @@ AI Audio 适合处理：
 ```text
 AI-Audio-Windows-Portable/
   AI Audio.exe
+  README.txt
   engine/
+  scripts/
   python/
   ffmpeg/
+  cuda/
   models/
   output/
 ```
@@ -70,7 +73,7 @@ AI-Audio-Windows-Portable/
 - 音频编码：AAC
 - 容器格式：`.mp4`
 
-可以选择中文文件名的视频，但生成输出时文件名会被规范化：非英文字母、数字、`.`、`_`、`-` 的字符会替换为下划线，无法保留有效名称时使用 `course`。建议为不同视频使用不同的英文、数字、下划线名称，例如：
+可以选择中文文件名的视频。为避免不同中文文件名碰撞到同一输出目录，生成输出时文件名会按以下规则规范化：纯英文、数字、`.`、`_`、`-` 名称保持原样（如 `course_01`）；包含中文、空格或其他特殊字符时，会把非法字符替换为下划线并在末尾追加基于原文件名的 8 位确定性短哈希（例如 `第一课.mp4` 映射为 `course_<8位哈希>`）。同一视频重跑会命中同一输出目录，不同中文视频则各自隔离。建议 CLI 排错时使用英文、数字、下划线命名，例如：
 
 ```text
 course_01.mp4
@@ -151,7 +154,7 @@ models/faster-whisper-small/
 
 | 参数 | 推荐值 | 说明 |
 | --- | --- | --- |
-| 语言代码 | `zh` | 中文视频使用 `zh`；可选 Web UI 留空时自动检测 |
+| 语言代码 | `zh` | 中文视频使用 `zh`；便携客户端、Web UI 与 CLI 留空（或不传）均可自动检测 |
 | 切片秒数 | `600` | 默认每段 10 分钟以内 |
 | 设备 | `cuda` | NVIDIA GPU 用户推荐 |
 | 计算精度 | `float16` | GPU 默认推荐 |
@@ -189,6 +192,7 @@ output/<规范化后的视频名>/
   audio/
     full.wav
     segments/
+      manifest.json
       part_000.wav
       part_001.wav
   transcripts/
@@ -206,14 +210,15 @@ output/<规范化后的视频名>/
 - `transcripts/<规范化后的视频名>.srt`：字幕文件，可导入播放器或剪辑软件。
 - `transcripts/<规范化后的视频名>.md`：带时间轴的 Markdown 转写文稿。
 - `analysis/tutorial.md`：按字幕时间和操作词选择视频画面的图文教程草稿。
-- `analysis/images/`：教程引用的视频截图；与 `tutorial.md` 保持相对位置，复制或分享时一并携带。截图提取失败时教程会标记该时间点；没有识别出字幕时会退回文本教程。
+- `analysis/images/`：教程引用的视频截图；与 `tutorial.md` 保持相对位置，复制或分享时一并携带。截图提取失败时教程会标记该时间点；没有识别出字幕时会退回文本教程。若全部截图失败或无字幕，不会残留空的 `images/` 目录。
+- `analysis/tutorial.zip`：仅在使用 Web UI 时额外生成的教程压缩包（包含 `tutorial.md` 及引用的 `images/`）。
 - `analysis/implementation_plan.md`：根据课程内容整理出的实施方案草稿。
 - `audio/full.wav`：从视频提取出的完整音频。
-- `audio/segments/`：自动切分后的音频片段。
+- `audio/segments/`：自动切分后的音频片段及 `manifest.json`（记录来源视频与真实切片时长）。
 
 生成的教程和实施方案是规则化草稿，画面与讲解不一定完全对应，正式发布或交付前应对照视频人工校对。
 
-**注意重复运行：**便携客户端默认写入便携包下的 `output/`，CLI 默认写入当前工作目录下的 `output/`。同名视频，或规范化后名称相同的视频（例如多个纯中文文件名都可能变成 `course`），会使用同一输出目录；重跑会覆盖同名结果并替换音频切片。请先备份旧结果、为视频使用不同的英文文件名，或在 CLI 中用 `--output-dir` 指定独立目录。
+**注意重复运行：**便携客户端默认写入便携包下的 `output/`，CLI 默认写入当前工作目录下的 `output/`。对同一视频重复运行会覆盖同名结果、替换音频切片，并自动清理旧的 `analysis/images/step-*.jpg` 与陈旧 `analysis/tutorial.zip` 以保证结果一致。若需保留历史版本，请先备份旧目录，或在 CLI 中用 `--output-dir` 指定独立目录。
 
 ## 8. 本地 Web UI 使用
 
@@ -287,7 +292,7 @@ python scripts/transcribe_course.py input/course_01.mp4 \
 
 为任务指定独立输出目录，可在上述命令中追加 `--output-dir output/course_01_run2`。CLI 不指定 `--language` 时自动检测；`--segment-seconds` 必须在 1 到 600 之间。
 
-`--skip-audio` 会复用该输出目录已有的音频切片，不会重新从视频提取音频。只有确认这些切片来自同一视频且切片秒数与原任务一致时才使用，否则时间轴或内容可能不匹配。
+`--skip-audio` 会复用该输出目录已有的音频切片，不会重新从视频提取音频。流水线会依据 `audio/segments/manifest.json` 校验来源视频文件名、大小与 `--segment-seconds` 是否一致，并按前置切片真实时长累加时间偏移；若切片与当前视频或参数不匹配将直接报错拒绝执行，此时请移除 `--skip-audio` 或使用新的 `--output-dir`。
 
 ## 10. 硬件与耗时参考
 
