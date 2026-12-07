@@ -20,8 +20,18 @@ local fallback_models = {
     license = "MIT",
     commercialUse = "allowed",
     manualDownloadUrl = "https://hf-mirror.com/Systran/faster-whisper-medium/tree/main",
-    requiredFiles = {"config.json", "model.bin", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"},
+    requiredFiles = {"config.json", "model.bin", "tokenizer.json", "vocabulary.txt"},
     recommendedHardware = "CPU or GPU",
+  },
+  {
+    id = "Systran/faster-whisper-small",
+    displayName = "faster-whisper small",
+    task = "asr",
+    license = "MIT",
+    commercialUse = "allowed",
+    manualDownloadUrl = "https://hf-mirror.com/Systran/faster-whisper-small/tree/main",
+    requiredFiles = {"config.json", "model.bin", "tokenizer.json", "vocabulary.txt"},
+    recommendedHardware = "CPU friendly; faster on NVIDIA GPU",
   },
 }
 

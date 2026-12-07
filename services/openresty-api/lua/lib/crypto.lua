@@ -3,6 +3,7 @@ local resty_string = require "resty.string"
 local config = require "lib.config"
 
 local ok_hmac, openssl_hmac = pcall(require, "resty.openssl.hmac")
+local ok_rand, openssl_rand = pcall(require, "resty.openssl.rand")
 
 local _M = {}
 
@@ -10,15 +11,34 @@ local function to_hex(binary)
   return resty_string.to_hex(binary or "")
 end
 
+local function secure_random_int(min_val, max_val)
+  local span = max_val - min_val + 1
+  if ok_rand and openssl_rand and openssl_rand.bytes and span > 0 then
+    local raw = openssl_rand.bytes(4)
+    if raw and #raw == 4 then
+      local b1, b2, b3, b4 = string.byte(raw, 1, 4)
+      local value = ((b1 * 256 + b2) * 256 + b3) * 256 + b4
+      return min_val + (value % span)
+    end
+  end
+  return math.random(min_val, max_val)
+end
+
 function _M.random_digits(length)
   local chars = {}
   for _ = 1, length do
-    chars[#chars + 1] = tostring(math.random(0, 9))
+    chars[#chars + 1] = tostring(secure_random_int(0, 9))
   end
   return table.concat(chars)
 end
 
 function _M.random_id(prefix)
+  if ok_rand and openssl_rand and openssl_rand.bytes then
+    local raw = openssl_rand.bytes(8)
+    if raw and #raw == 8 then
+      return string.format("%s_%d_%s", prefix, ngx.now() * 1000, to_hex(raw))
+    end
+  end
   return string.format("%s_%d_%d", prefix, ngx.now() * 1000, math.random(100000, 999999))
 end
 

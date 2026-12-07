@@ -50,7 +50,6 @@ local function svg(points)
       '<text x="%d" y="%d" text-anchor="middle" dominant-baseline="middle" font-family="Microsoft YaHei, PingFang SC, sans-serif" font-size="38" font-weight="700" fill="#111827" transform="rotate(%d %d %d)">%s</text>',
       point.x, point.y, rotate, point.x, point.y, point.char
     )
-    parts[#parts + 1] = string.format('<text x="%d" y="%d" font-family="Arial" font-size="10" fill="#64748b">%d</text>', point.x + 20, point.y - 25, index)
   end
   parts[#parts + 1] = "</svg>"
   return table.concat(parts)
@@ -84,8 +83,16 @@ function _M.create(phone_hash, ip_hash)
 end
 
 local function distance(a, b)
-  local dx = tonumber(a.x or 0) - tonumber(b.x or 0)
-  local dy = tonumber(a.y or 0) - tonumber(b.y or 0)
+  if type(a) ~= "table" or type(b) ~= "table" then
+    return math.huge
+  end
+  local ax, ay = tonumber(a.x), tonumber(a.y)
+  local bx, by = tonumber(b.x), tonumber(b.y)
+  if not ax or not ay or not bx or not by then
+    return math.huge
+  end
+  local dx = ax - bx
+  local dy = ay - by
   return math.sqrt(dx * dx + dy * dy)
 end
 
