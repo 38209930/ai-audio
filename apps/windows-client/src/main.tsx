@@ -113,6 +113,7 @@ function App() {
   const [message, setMessage] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [downloadBusy, setDownloadBusy] = React.useState("");
+  const [modelCheckBusy, setModelCheckBusy] = React.useState(true);
   const [defaultModelDir, setDefaultModelDir] = React.useState("");
   const [result, setResult] = React.useState<TranscribeResult | null>(null);
   const [settings, setSettings] = React.useState<Settings>({
@@ -158,6 +159,8 @@ function App() {
         await Promise.all([refreshGpu(), refreshModels(modelDir)]);
       } catch (error) {
         reportError("初始化客户端", error);
+      } finally {
+        setModelCheckBusy(false);
       }
     }
     boot();
@@ -173,6 +176,20 @@ function App() {
   async function refreshModels(modelDir = settings.modelDir) {
     const status = await invoke<ModelStatus>("model_status", { modelDir });
     setModelStatus(status);
+    return status;
+  }
+
+  async function scanModels() {
+    setModelCheckBusy(true);
+    try {
+      const status = await refreshModels();
+      const readyCount = status.models.filter((model) => model.ready).length;
+      setMessage(readyCount ? `扫描完成，${readyCount} 个模型的必需文件齐全。` : "未找到文件齐全的模型，请核对卡片中的存放目录和缺失文件。");
+    } catch (error) {
+      reportError("扫描模型", error);
+    } finally {
+      setModelCheckBusy(false);
+    }
   }
 
   async function changeModelDir(dir: string, custom: boolean) {
@@ -181,14 +198,29 @@ function App() {
     setModelStatus(status);
     if (custom) localStorage.setItem("ai-audio-custom-model-dir", dir);
     else localStorage.removeItem("ai-audio-custom-model-dir");
+    setMessage("");
   }
 
   async function chooseModelDir() {
+    setModelCheckBusy(true);
     try {
       const dir = await open({ directory: true, multiple: false });
       if (dir) await changeModelDir(dir, dir !== defaultModelDir);
     } catch (error) {
       reportError("选择模型目录", error);
+    } finally {
+      setModelCheckBusy(false);
+    }
+  }
+
+  async function resetModelDir() {
+    setModelCheckBusy(true);
+    try {
+      await changeModelDir(defaultModelDir, false);
+    } catch (error) {
+      reportError("恢复模型目录", error);
+    } finally {
+      setModelCheckBusy(false);
     }
   }
 
@@ -208,15 +240,21 @@ function App() {
     }
   }
 
-  async function downloadModel(modelId: string) {
-    setDownloadBusy(modelId);
-    setMessage("正在下载模型，请保持网络连接，large-v3 首次下载可能需要较长时间。");
+  async function downloadModel(model: ModelItem) {
+    setDownloadBusy(model.id);
+    setMessage(`正在下载 ${model.name}（${model.size}），请保持网络连接。`);
     try {
-      await invoke("download_model", { modelDir: settings.modelDir, modelId });
-      await refreshModels();
-      setMessage("模型下载完成。");
+      await invoke("download_model", { modelDir: settings.modelDir, modelId: model.id });
+      const status = await refreshModels();
+      if (!status.models.some((item) => item.id === model.id && item.ready)) {
+        setMessage(`${model.name} 仍缺少必需文件，请按模型卡片提示补齐后重新扫描。`);
+        return;
+      }
+      updateSetting("modelId", model.id);
+      setMessage(`${model.name} 已下载并选中，可以开始转写。`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      const detail = (error instanceof Error ? error.message : String(error)).trim().split(/\r?\n/).pop() ?? "";
+      setMessage(`未能下载并启用 ${model.name}。可重试，或在模型卡片打开文件列表，按手动放入说明操作。 ${detail}`);
     } finally {
       setDownloadBusy("");
     }
@@ -296,16 +334,17 @@ function App() {
         ))}
       </aside>
       <section className="content">
-        {message && <div className="banner">{message}</div>}
+        {message && <div className="banner" role="status">{message}</div>}
         {page === "home" && (
           <Home
             engineVersion={engineVersion}
             gpu={gpu}
             modelStatus={modelStatus}
             selectedModel={selectedModel}
+            canScan={!!settings.modelDir && !modelCheckBusy && !downloadBusy}
             lastOutput={result?.result.outputDir}
             onRefreshGpu={() => refreshGpu().catch((error) => reportError("刷新硬件", error))}
-            onRefreshModels={() => refreshModels().catch((error) => reportError("扫描模型", error))}
+            onRefreshModels={scanModels}
             onOpenModels={() => setPage("models")}
           />
         )}
@@ -317,6 +356,7 @@ function App() {
             selectedModel={selectedModel}
             result={result}
             onChooseVideo={chooseVideo}
+            onOpenModels={() => setPage("models")}
             onTranscribe={transcribe}
             onStableMode={setStableMode}
             onOpenOutput={(path) => invoke("open_output_dir", { path }).catch((error) => reportError("打开输出目录", error))}
@@ -327,16 +367,23 @@ function App() {
           <Models
             status={modelStatus}
             settings={settings}
+            selectedModel={selectedModel}
+            modelCheckBusy={modelCheckBusy}
             downloadBusy={downloadBusy}
             onChooseDir={chooseModelDir}
-            onRefresh={() => refreshModels().catch((error) => reportError("扫描模型", error))}
-            onResetDir={defaultModelDir ? () => changeModelDir(defaultModelDir, false).catch((error) => reportError("恢复模型目录", error)) : undefined}
+            onRefresh={scanModels}
+            onResetDir={defaultModelDir ? resetModelDir : undefined}
+            onOpenDir={(modelId) => invoke("open_model_dir", { modelDir: settings.modelDir, modelId: modelId ?? null }).catch((error) => reportError("打开模型目录", error))}
             onOpenLink={(url) => invoke("open_model_link", { url }).catch((error) => reportError("打开下载页", error))}
             onDownload={downloadModel}
-            onModel={(modelId) => updateSetting("modelId", modelId)}
+            onModel={(modelId) => {
+              updateSetting("modelId", modelId);
+              setMessage("");
+            }}
+            onOpenTasks={() => setPage("tasks")}
           />
         )}
-        {page === "help" && <Help />}
+        {page === "help" && <Help onOpenModels={() => setPage("models")} />}
         {page === "updates" && <Updates />}
         {page === "donate" && <Donate />}
       </section>
@@ -349,6 +396,7 @@ function Home({
   gpu,
   modelStatus,
   selectedModel,
+  canScan,
   lastOutput,
   onRefreshGpu,
   onRefreshModels,
@@ -358,12 +406,17 @@ function Home({
   gpu: GpuStatus | null;
   modelStatus: ModelStatus | null;
   selectedModel?: ModelItem;
+  canScan: boolean;
   lastOutput?: string;
   onRefreshGpu: () => void;
   onRefreshModels: () => void;
   onOpenModels: () => void;
 }) {
   const readyCount = modelStatus?.models.filter((item) => item.ready).length ?? 0;
+  const modelText = selectedModel?.ready ? `${selectedModel.name} 已就绪`
+    : !modelStatus ? "尚未读取模型状态"
+    : readyCount ? `有 ${readyCount} 个可用模型，请到模型管理选择`
+    : "首次转写前，请准备一个语音模型";
   return (
     <section>
       <h1>Windows 便携版视频转写工具</h1>
@@ -372,14 +425,14 @@ function Home({
         <InfoCard title="引擎" text={engineVersion ? `本地 engine ${engineVersion}` : "正在检查本地 engine"} />
         <InfoCard
           title="模型"
-          text={selectedModel?.ready ? `${selectedModel.name} 已就绪` : `已就绪模型 ${readyCount} 个，请先准备模型`}
+          text={modelText}
         />
         <InfoCard title="硬件" text={gpu?.available ? gpu.gpus.join(" / ") : "未检测到 NVIDIA GPU，可切换 CPU 模式"} />
       </div>
       <div className="actions">
         <button onClick={onRefreshGpu}>刷新硬件</button>
-        <button onClick={onRefreshModels}>重新扫描模型</button>
-        <button className="primary" onClick={onOpenModels}>模型管理</button>
+        <button onClick={onRefreshModels} disabled={!canScan}>重新扫描模型</button>
+        <button className="primary" onClick={onOpenModels}>{selectedModel?.ready ? "模型管理" : "准备转写模型"}</button>
       </div>
       {lastOutput && <PathBox title="最近输出目录" path={lastOutput} />}
     </section>
@@ -393,6 +446,7 @@ function Tasks({
   selectedModel,
   result,
   onChooseVideo,
+  onOpenModels,
   onTranscribe,
   onStableMode,
   onOpenOutput,
@@ -404,6 +458,7 @@ function Tasks({
   selectedModel?: ModelItem;
   result: TranscribeResult | null;
   onChooseVideo: () => void;
+  onOpenModels: () => void;
   onTranscribe: () => void;
   onStableMode: (enabled: boolean) => void;
   onOpenOutput: (path: string) => void;
@@ -431,8 +486,13 @@ function Tasks({
         </div>
         <div className="settings-panel">
           <h2>参数</h2>
-          <label>当前模型</label>
-          <input value={selectedModel?.name ?? "模型未就绪"} disabled />
+          <label htmlFor="task-model">当前模型</label>
+          <input id="task-model" value={selectedModel?.ready ? selectedModel.name : "模型未就绪"} disabled />
+          {!selectedModel?.ready && (
+            <div className="actions">
+              <button onClick={onOpenModels}>前往模型管理</button>
+            </div>
+          )}
           <label>语言代码</label>
           <input
             value={settings.language}
@@ -505,80 +565,125 @@ function ResultPanel({ result, onOpenOutput }: { result: TranscribeResult; onOpe
 function Models({
   status,
   settings,
+  selectedModel,
+  modelCheckBusy,
   downloadBusy,
   onChooseDir,
   onRefresh,
   onResetDir,
+  onOpenDir,
   onOpenLink,
   onDownload,
   onModel,
+  onOpenTasks,
 }: {
   status: ModelStatus | null;
   settings: Settings;
+  selectedModel?: ModelItem;
+  modelCheckBusy: boolean;
   downloadBusy: string;
   onChooseDir: () => void;
   onRefresh: () => void;
   onResetDir?: () => void;
+  onOpenDir: (modelId?: string) => void;
   onOpenLink: (url: string) => void;
-  onDownload: (modelId: string) => void;
+  onDownload: (model: ModelItem) => void;
   onModel: (modelId: string) => void;
+  onOpenTasks: () => void;
 }) {
+  const models = status?.models ?? [];
+  const readyModel = models.find((model) => model.ready);
+  const starterModel = models.find((model) => model.id === "small");
+  const modelRoot = status?.modelRoot ?? settings.modelDir;
+  const modelActionsDisabled = modelCheckBusy || !!downloadBusy;
   return (
     <section>
       <h1>模型管理</h1>
-      <p>首次使用必须准备 ASR 模型。可以软件内下载，也可以手动下载到指定目录后重新扫描。</p>
+      <p>便携包需要单独准备一个语音转写模型。模型就绪后可离线转写。</p>
       <div className="settings-panel">
-        <h2>模型目录</h2>
-        <PathBox title="当前目录" path={settings.modelDir} />
-        <button onClick={onChooseDir} disabled={!onResetDir || !!downloadBusy}>选择模型目录</button>
-        <button onClick={onResetDir} disabled={!onResetDir || !!downloadBusy}>恢复默认模型目录</button>
-        <button onClick={onRefresh} disabled={!settings.modelDir || !!downloadBusy}>重新扫描</button>
+        {selectedModel?.ready ? (
+          <>
+            <h2>{selectedModel.name} 已就绪</h2>
+            <button className="primary" onClick={onOpenTasks}>前往转写任务</button>
+          </>
+        ) : readyModel ? (
+          <>
+            <h2>找到可用模型</h2>
+            <p>{readyModel.name} 的必需文件齐全，可以直接使用。</p>
+            <button className="primary" onClick={() => onModel(readyModel.id)} disabled={modelActionsDisabled}>使用 {readyModel.name}</button>
+          </>
+        ) : starterModel ? (
+          <>
+            <h2>首次使用推荐 {starterModel.name}</h2>
+            <p>{starterModel.size}，支持 CPU。点击下方按钮可联网下载，下载并检查文件后会自动选中。</p>
+            <button className="primary" onClick={() => onDownload(starterModel)} disabled={modelActionsDisabled}>
+              {downloadBusy === starterModel.id ? "正在下载..." : `下载并使用 ${starterModel.name}`}
+            </button>
+          </>
+        ) : (
+          <p>{modelCheckBusy ? "正在扫描本地模型。" : "请重新扫描，查看支持的模型和文件状态。"}</p>
+        )}
       </div>
+
+      <div className="settings-panel">
+        <h2>模型存放位置</h2>
+        {modelRoot && <PathBox title="当前模型根目录" path={modelRoot} onOpen={() => onOpenDir()} />}
+        <p>默认使用程序旁的 <code>models</code> 文件夹。已有模型时，可选择原模型根目录或标准模型子目录。</p>
+        <div className="actions">
+          <button onClick={onChooseDir} disabled={!onResetDir || modelActionsDisabled}>选择已有模型目录</button>
+          <button onClick={onResetDir} disabled={!onResetDir || modelActionsDisabled}>恢复默认模型目录</button>
+          <button onClick={onRefresh} disabled={!settings.modelDir || modelActionsDisabled}>重新扫描</button>
+        </div>
+        <details className="model-guide">
+          <summary>手动下载或复制已有模型</summary>
+          <ol>
+            <li>打开对应模型卡片的“镜像文件列表”或“Hugging Face 文件列表”，按清单下载该版本的必需文件。<code>model.bin</code> 是数百 MB 至数 GB 的权重，请使用网页的下载按钮取得实际文件。</li>
+            <li>在该卡片的“手动放入目录”中点击“打开目录”。把所有必需文件直接放到打开的同一层。若文件在压缩包或 <code>main</code> 子目录中，请提取到这一层。离线电脑可以从另一台电脑复制整套文件。</li>
+            <li>回到这里点击“重新扫描”。模型显示“文件齐全”后，点击“使用”即可转写。</li>
+          </ol>
+        </details>
+      </div>
+
       <div className="model-list">
-        {(status?.models ?? []).map((model) => (
+        {models.map((model) => (
           <article key={model.id} className={model.ready ? "card model-card ready" : "card model-card"}>
             <div className="model-head">
               <div>
                 <h2>{model.name}</h2>
                 <p>{model.purpose}</p>
               </div>
-              <label className="radio-row">
-                <input
-                  type="radio"
-                  checked={settings.modelId === model.id}
-                  onChange={() => onModel(model.id)}
-                />
-                使用
-              </label>
+              {model.ready && settings.modelId === model.id && <strong>当前使用</strong>}
             </div>
-            <p><strong>建议硬件：</strong>{model.hardware}</p>
-            <p><strong>预计体积：</strong>{model.size}</p>
-            <p><strong>目标目录：</strong>{model.targetDir}</p>
-            <p><strong>必需文件：</strong>{model.requiredFiles.join(", ")}</p>
+            <p>{model.size} · {model.hardware}</p>
+            <PathBox title="手动放入目录" path={model.targetDir} onOpen={() => onOpenDir(model.id)} />
+            <p>必需文件</p>
+            <ul className="model-files">
+              {model.requiredFiles.map((file) => <li key={file}><code>{file}</code></li>)}
+            </ul>
             {model.ready ? (
-              <p className="status success">模型已就绪</p>
+              <p className="status success">文件齐全</p>
             ) : (
-              <p className="status warning">缺失：{model.missingFiles.join(", ")}</p>
+              <p className="status warning">缺失或为空：{model.missingFiles.join("、")}</p>
             )}
             <div className="actions">
-              <button className="primary" onClick={() => onDownload(model.id)} disabled={!!downloadBusy}>
-                {downloadBusy === model.id ? "下载中..." : "下载到指定目录"}
-              </button>
-              <button onClick={() => onOpenLink(model.mirrorUrl)}>镜像下载页</button>
-              <button onClick={() => onOpenLink(model.originalUrl)}>Hugging Face</button>
+              {model.ready ? (
+                <button className="primary" onClick={() => onModel(model.id)} disabled={modelActionsDisabled || settings.modelId === model.id}>使用 {model.name}</button>
+              ) : (
+                <button className="primary" onClick={() => onDownload(model)} disabled={modelActionsDisabled}>
+                  {downloadBusy === model.id ? "正在下载..." : "下载并使用"}
+                </button>
+              )}
+              <button onClick={() => onOpenLink(model.mirrorUrl)}>镜像文件列表</button>
+              <button onClick={() => onOpenLink(`${model.originalUrl}/tree/main`)}>Hugging Face 文件列表</button>
             </div>
           </article>
         ))}
-      </div>
-      <div className="settings-panel">
-        <h2>手动下载说明</h2>
-        <p>进入模型下载页，把必需文件放到对应模型目录中，然后点击“重新扫描”。</p>
       </div>
     </section>
   );
 }
 
-function Help() {
+function Help({ onOpenModels }: { onOpenModels: () => void }) {
   return (
     <section>
       <h1>使用帮助</h1>
@@ -592,7 +697,8 @@ function Help() {
       </div>
       <div className="settings-panel">
         <h2>首次使用</h2>
-        <p>先进入模型管理，下载一个 ASR 模型或手动放入模型文件。模型未就绪时无法开始转写。</p>
+        <p>在“模型管理”中下载并使用推荐模型。已有模型或需要离线准备时，请查看同页的“手动下载或复制已有模型”。</p>
+        <button onClick={onOpenModels}>前往模型管理</button>
       </div>
       <div className="settings-panel">
         <h2>WebView2</h2>

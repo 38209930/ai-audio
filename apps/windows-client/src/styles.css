@@ -197,16 +197,14 @@ select {
   background: #fff;
 }
 
-.checkbox-row,
-.radio-row {
+.checkbox-row {
   display: flex;
   align-items: center;
   gap: 8px;
   font-weight: 500;
 }
 
-.checkbox-row input,
-.radio-row input {
+.checkbox-row input {
   width: auto;
 }
 
@@ -262,6 +260,28 @@ select {
   display: flex;
   justify-content: space-between;
   gap: 16px;
+}
+
+.model-guide {
+  margin-top: 16px;
+}
+
+.model-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.model-guide li + li {
+  margin-top: 6px;
+}
+
+.model-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .log-list {

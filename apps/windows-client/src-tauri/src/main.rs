@@ -234,9 +234,32 @@ async fn transcribe_video(options: TranscribeOptions) -> Result<TranscribeResult
 
 #[tauri::command]
 fn open_output_dir(path: String) -> Result<(), String> {
-    if !Path::new(&path).is_dir() {
+    let path = Path::new(&path);
+    if !path.is_dir() {
         return Err("输出目录不存在或已移动。".to_string());
     }
+    open_directory(path)
+}
+
+#[tauri::command]
+async fn open_model_dir(model_dir: String, model_id: Option<String>) -> Result<(), String> {
+    let status = model_status(model_dir).await?;
+    let path = match model_id {
+        Some(id) => status["models"].as_array().and_then(|models| {
+            models
+                .iter()
+                .find(|model| model["id"].as_str() == Some(id.as_str()))
+                .and_then(|model| model["targetDir"].as_str())
+        }),
+        None => status["modelRoot"].as_str(),
+    }
+    .ok_or_else(|| "未找到模型目录，请重新扫描模型。".to_string())?;
+    let path = Path::new(path);
+    std::fs::create_dir_all(path).map_err(|err| format!("无法创建模型目录：{err}"))?;
+    open_directory(path)
+}
+
+fn open_directory(path: &Path) -> Result<(), String> {
     Command::new("explorer")
         .arg(path)
         .spawn()
@@ -274,6 +297,7 @@ fn main() {
             gpu_status,
             transcribe_video,
             open_output_dir,
+            open_model_dir,
             open_model_link,
         ])
         .run(tauri::generate_context!())

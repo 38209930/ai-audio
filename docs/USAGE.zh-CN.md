@@ -50,7 +50,7 @@ AI-Audio-Windows-Portable/
 
 1. 解压 `AI-Audio-Windows-Portable`。
 2. 双击 `AI Audio.exe`。
-3. 进入“模型管理”，下载一个 ASR 模型，或手动放入模型文件；在模型卡片上选中“使用”。
+3. 点击“准备转写模型”，选择“下载并使用”即可。已有模型或需要离线准备时，参见[模型准备](#5-模型准备)。
 4. 进入“转写任务”，选择视频文件。
 5. 确认语言、设备、精度、切片秒数。
 6. 点击“开始转写并生成文档”。
@@ -108,47 +108,50 @@ CPU 模式也可使用，但速度会明显慢于 NVIDIA GPU。
 
 ## 5. 模型准备
 
-首次使用必须准备 ASR 模型，否则无法开始转写。
+Windows 便携包需要单独准备一个语音转写模型。三个受支持的模型任选一个，文件就绪后可以离线转写。
 
-默认模型目录：
+### 在客户端内下载
 
-```text
-models/
-```
+1. 打开“模型管理”。首次使用推荐 `small`（约 500 MB，CPU 可用）。也可以按下表选择其他模型。
+2. 点击“下载并使用”。客户端通过镜像站下载，放入该模型卡片显示的目录，并在检查必需文件后自动选中。
+3. 看到“已就绪”后，点击“前往转写任务”。若下载失败，按下文手动准备。
 
-模型会放入对应子目录：
+| 模型 | 预计下载量 | 适用场景 | 目录名 |
+| --- | --- | --- | --- |
+| `small` | 约 500 MB | 初次使用、CPU 或低显存 | `faster-whisper-small` |
+| `medium` | 约 1.5 GB | 平衡速度与质量，推荐 NVIDIA GPU | `faster-whisper-medium` |
+| `large-v3` | 约 3 GB | 优先考虑转写质量，推荐 8 GB 及以上显存的 NVIDIA GPU | `faster-whisper-large-v3` |
 
-```text
-models/faster-whisper-large-v3/
-models/faster-whisper-medium/
-models/faster-whisper-small/
-```
+### 手动下载或复制模型
 
-模型清单：
+1. 在模型卡片打开“镜像文件列表”或“Hugging Face 文件列表”，下载同一模型的全部必需文件。离线电脑可以先在联网电脑上下载，再复制整套文件。
+2. 在该卡片的“手动放入目录”点击“打开目录”，客户端会打开或创建对应目录。将文件直接放进这一层。
+3. 点击“重新扫描”。看到“文件齐全”后点击“使用”。如果仍提示缺失，按卡片列出的文件名核对存放目录、后缀和文件大小。
 
-| 模型 | 适用场景 | 建议硬件 |
+| 模型 | 文件列表 | 必需文件 |
 | --- | --- | --- |
-| `Systran/faster-whisper-large-v3` | 默认推荐，质量优先 | NVIDIA GPU，显存建议 8GB+ |
-| `Systran/faster-whisper-medium` | 速度和质量折中 | NVIDIA GPU 或较强 CPU |
-| `Systran/faster-whisper-small` | 低显存、CPU、快速测试 | CPU 可用，GPU 更快 |
+| `small` | [镜像](https://hf-mirror.com/Systran/faster-whisper-small/tree/main) · [Hugging Face](https://huggingface.co/Systran/faster-whisper-small/tree/main) | `config.json`、`model.bin`、`tokenizer.json`、`vocabulary.txt` |
+| `medium` | [镜像](https://hf-mirror.com/Systran/faster-whisper-medium/tree/main) · [Hugging Face](https://huggingface.co/Systran/faster-whisper-medium/tree/main) | `config.json`、`model.bin`、`tokenizer.json`、`vocabulary.txt` |
+| `large-v3` | [镜像](https://hf-mirror.com/Systran/faster-whisper-large-v3/tree/main) · [Hugging Face](https://huggingface.co/Systran/faster-whisper-large-v3/tree/main) | `config.json`、`model.bin`、`tokenizer.json`、`preprocessor_config.json`、`vocabulary.json` |
 
-下载地址：
+请保留原文件名，并从页面的下载按钮取得实际的 `model.bin`。该文件通常有数百 MB 至数 GB。如果只有几 KB，可能误存了网页或 Git LFS 指针，需要重新下载。客户端扫描只检查必需文件是否存在且非空。
 
-- large-v3 镜像：https://hf-mirror.com/Systran/faster-whisper-large-v3/tree/main
-- large-v3 原始：https://huggingface.co/Systran/faster-whisper-large-v3
-- medium 镜像：https://hf-mirror.com/Systran/faster-whisper-medium/tree/main
-- medium 原始：https://huggingface.co/Systran/faster-whisper-medium
-- small 镜像：https://hf-mirror.com/Systran/faster-whisper-small/tree/main
-- small 原始：https://huggingface.co/Systran/faster-whisper-small
+### 保存位置和旧模型复用
 
-三个模型都需要非空的 `config.json`、`model.bin` 和 `tokenizer.json`。除此之外：
+默认根目录是 `AI Audio.exe` 旁的 `models`。例如，程序解压在 `D:\AI Audio` 时，`small` 使用以下结构。
 
-- `large-v3` 需要 `preprocessor_config.json` 和 `vocabulary.json`。
-- `small`、`medium` 只需要再放入 `vocabulary.txt`，不需要下载或重命名 JSON 词表。
+```text
+D:\AI Audio\
+├── AI Audio.exe
+└── models\
+    └── faster-whisper-small\
+        ├── config.json
+        ├── model.bin
+        ├── tokenizer.json
+        └── vocabulary.txt
+```
 
-已在旧版本下载模型时，可以选择原来的 `models` 父目录，也可以直接选择上表中对应的标准模型子目录，重新扫描后即可复用，无需复制到新便携包。
-
-如果软件内下载失败，可以手动下载以上文件到对应目录，然后在“模型管理”中点击“重新扫描”。
+如果文件在压缩包、`main` 或 `snapshots` 子目录中，请提取到上述同一层。已在其他位置准备好模型时，点击“选择已有模型目录”，选中原来的模型根目录或表中的标准模型子目录，扫描后即可使用。自定义位置以客户端显示的“当前模型根目录”和各模型的“手动放入目录”为准。
 
 ## 6. 转写参数说明
 
@@ -316,7 +319,7 @@ python scripts/transcribe_course.py input/course_01.mp4 \
 
 ### 模型未就绪
 
-进入“模型管理”，检查缺失文件。可以点击下载，也可以手动下载到指定目录后重新扫描。
+进入“模型管理”，按卡片上的“缺失或为空”提示检查文件。详细文件清单与目录示例见[模型准备](#5-模型准备)。
 
 ### GPU 不可用
 
