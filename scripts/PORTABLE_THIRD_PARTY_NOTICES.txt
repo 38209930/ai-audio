@@ -16,6 +16,13 @@ https://github.com/google/flatbuffers/blob/v25.12.19/LICENSE
 https://github.com/huggingface/tokenizers/blob/v0.23.3/LICENSE
 https://github.com/tqdm/tqdm/blob/v4.70.1/LICENCE
 
+CTranslate2 includes a Windows Intel OpenMP runtime DLL identical to the
+win-x64 runtime in Intel's intelopenmp.redist.win 2025.3.0.640 package.
+The python subdirectory includes its Intel license, third-party notices
+and the oneTBB notices they reference.
+https://www.nuget.org/packages/intelopenmp.redist.win/2025.3.0.640
+https://www.nuget.org/packages/inteltbb.redist.win/2022.3.0.380
+
 The MIT-licensed faster-whisper package was adapted for this bundle to
 read the already prepared PCM WAV files without the separate PyAV wheel.
 The exact modification is in prepare_portable_whisper.py.

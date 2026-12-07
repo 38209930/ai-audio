@@ -254,6 +254,12 @@ if (-not $SkipRuntimeDownload) {
   & $portablePython -c "import faster_whisper; import importlib.util; assert importlib.util.find_spec('av') is None"
   if ($LASTEXITCODE -ne 0) { throw "Portable decoding dependency check failed ($LASTEXITCODE)." }
 
+  $openMpDll = Join-Path $PythonDir "Lib\site-packages\ctranslate2\libiomp5md.dll"
+  $openMpSha256 = "982233366b0afcda1e0f55a0b134097e35b779613f54ddb69e685e6cd06b755f"
+  if ((Get-PortableFileSha256 $openMpDll) -ne $openMpSha256) {
+    throw "The bundled OpenMP runtime no longer matches the version covered by the bundled Intel notices."
+  }
+
   Copy-Item -LiteralPath (Join-Path $RepoRoot "LICENSE") -Destination $PortableRoot
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot "prepare_portable_whisper.py") -Destination $NoticesDir
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot "PORTABLE_THIRD_PARTY_NOTICES.txt") -Destination $NoticesDir
