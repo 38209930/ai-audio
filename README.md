@@ -7,7 +7,7 @@ AI Audio is a local video-to-course-notes tool for creators, educators, and lear
 - Detailed course tutorial draft
 - Implementation-plan draft
 
-It includes a Windows portable client, a local Gradio Web UI, and a command-line workflow. The default Web UI setup targets Windows + WSL2 + NVIDIA GPU, while the portable client is designed to run without requiring users to install WSL, Python, or ffmpeg.
+It includes a Windows portable client, an optional WSL Gradio Web UI, and a command-line workflow. The Windows portable client is the default path and does not require users to install WSL, Python, or ffmpeg.
 
 ## Features
 
@@ -33,13 +33,10 @@ The app is intentionally local-first:
 
 ## Requirements
 
-Recommended environment:
+Recommended Windows portable environment:
 
 - Windows 11
-- WSL2 with Ubuntu 22.04
-- NVIDIA GPU with WSL CUDA support
-- Python 3.10+
-- ffmpeg in WSL
+- NVIDIA GPU with Windows CUDA/cuDNN runtime support for GPU mode
 - GitHub CLI only if you plan to publish or contribute
 
 The project has been validated on RTX 5070 Ti with faster-whisper `large-v3`.
@@ -70,7 +67,7 @@ dist-portable/AI-Audio-Windows-Portable/AI Audio.exe
 
 On first use, open **模型管理** and download one ASR model, or place model files manually under `models/<model-id>/`.
 
-## Web UI Quick Start
+## Optional WSL Web UI Quick Start
 
 Install inside WSL:
 
@@ -81,7 +78,7 @@ bash scripts/setup_wsl_faster_whisper.sh
 Start the Web UI from PowerShell:
 
 ```powershell
-.\启动可视化界面.ps1
+.\启动可视化界面.ps1 -UseWslWebUi
 ```
 
 Open:
@@ -95,7 +92,7 @@ If the model is missing, click **检查/下载模型** in the Web UI. The defaul
 - Mirror: https://hf-mirror.com/Systran/faster-whisper-large-v3/tree/main
 - Original: https://huggingface.co/Systran/faster-whisper-large-v3
 
-## Command-Line Usage
+## Optional WSL Command-Line Usage
 
 Activate the environment and run:
 

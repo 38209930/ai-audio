@@ -1,23 +1,42 @@
+[CmdletBinding()]
+param(
+    [switch]$UseWslWebUi,
+    [string]$Distribution = "Ubuntu-22.04",
+    [ValidateRange(1, 65535)]
+    [int]$Port = 7860
+)
+
 $ErrorActionPreference = "Stop"
+$ProjectDir = $PSScriptRoot
 
-$ProjectDir = "E:\AI-PROJECT\ai-audio"
-$Port = 7860
-$Url = "http://127.0.0.1:$Port"
+if (-not $UseWslWebUi) {
+    $portableExe = Join-Path $ProjectDir "dist-portable\AI-Audio-Windows-Portable\AI Audio.exe"
+    if (-not (Test-Path -LiteralPath $portableExe -PathType Leaf)) {
+        throw "Windows portable client not found: $portableExe`nBuild it with: npm run client:portable"
+    }
 
-Write-Host "AI video transcription Web UI"
+    Write-Host "Starting AI Audio Windows portable client"
+    Write-Host "Project: $ProjectDir"
+    Start-Process -FilePath $portableExe | Out-Null
+    return
+}
+
+$url = "http://127.0.0.1:$Port"
+Write-Host "Starting optional WSL Web UI"
 Write-Host "Project: $ProjectDir"
-Write-Host "URL: $Url"
-Write-Host ""
+Write-Host "Distribution: $Distribution"
+Write-Host "URL: $url"
 
 $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
 if (-not $listener) {
-    $args = @(
-        "-d", "Ubuntu-22.04",
+    $wslProjectDir = "/mnt/$($ProjectDir.Substring(0, 1).ToLower())/$($ProjectDir.Substring(3).Replace('\', '/'))"
+    $arguments = @(
+        "-d", $Distribution,
         "--",
         "bash", "-lc",
-        "cd /mnt/e/AI-PROJECT/ai-audio && mkdir -p logs && source ~/venvs/faster-whisper/env.sh && python scripts/app.py --host 127.0.0.1 --port $Port > logs/webui.log 2>&1"
+        "cd '$wslProjectDir' && mkdir -p logs && source ~/venvs/faster-whisper/env.sh && python scripts/app.py --host 127.0.0.1 --port $Port > logs/webui.log 2>&1"
     )
-    Start-Process -WindowStyle Hidden -FilePath "wsl.exe" -ArgumentList $args
+    Start-Process -WindowStyle Hidden -FilePath "wsl.exe" -ArgumentList $arguments
 
     $ready = $false
     for ($i = 0; $i -lt 30; $i++) {
@@ -30,10 +49,9 @@ if (-not $listener) {
     }
 
     if (-not $ready) {
-        Write-Host "Web UI did not become ready. Check logs\webui.log"
-        exit 1
+        throw "WSL Web UI did not become ready. Check logs\webui.log in $wslProjectDir."
     }
 }
 
-Start-Process $Url | Out-Null
-Write-Host "Web UI is running: $Url"
+Start-Process $url | Out-Null
+Write-Host "WSL Web UI is running: $url"

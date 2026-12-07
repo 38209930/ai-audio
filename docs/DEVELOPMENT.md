@@ -49,7 +49,7 @@ Web UI 将教程和引用的图片打成 ZIP；桌面客户端和 CLI 在输出�
 
 ## 3. 本地开发环境
 
-推荐环境：
+Windows 便携客户端默认不依赖 WSL。若开发可选 Gradio Web UI，再准备以下 WSL 环境：
 
 - Windows 11
 - WSL2 Ubuntu 22.04
@@ -65,10 +65,16 @@ bash scripts/setup_wsl_faster_whisper.sh
 source ~/venvs/faster-whisper/env.sh
 ```
 
-启动本地 Web UI：
+启动可选 WSL Web UI：
 
 ```bash
 bash scripts/run_webui.sh
+```
+
+从 PowerShell 启动同一可选 Web UI：
+
+```powershell
+.\启动可视化界面.ps1 -UseWslWebUi
 ```
 
 启动 Windows 客户端开发构建：

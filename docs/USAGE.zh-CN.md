@@ -215,9 +215,9 @@ output/<规范化后的视频名>/
 
 **注意重复运行：**便携客户端默认写入便携包下的 `output/`，CLI 默认写入当前工作目录下的 `output/`。同名视频，或规范化后名称相同的视频（例如多个纯中文文件名都可能变成 `course`），会使用同一输出目录；重跑会覆盖同名结果并替换音频切片。请先备份旧结果、为视频使用不同的英文文件名，或在 CLI 中用 `--output-dir` 指定独立目录。
 
-## 8. 本地 Web UI 使用
+## 8. 可选 WSL Web UI 使用
 
-Web UI 适合开发者或已配置 WSL 环境的用户。
+Windows 便携客户端是默认路径。Web UI 仅适合需要 Gradio 界面且已配置 WSL 环境的开发者或高级用户。
 
 在 PowerShell 进入项目目录：
 
@@ -228,7 +228,7 @@ cd E:\AI-PROJECT\ai-audio
 启动：
 
 ```powershell
-.\启动可视化界面.ps1
+.\启动可视化界面.ps1 -UseWslWebUi
 ```
 
 浏览器打开：
@@ -333,7 +333,7 @@ Windows 便携版需要本机 NVIDIA 驱动正常，并且 CUDA/cuDNN 运行库�
 
 专有名词、品牌名、人名、软件名可能识别不准。正式使用前建议人工校对 SRT 和 Markdown 文稿。
 
-### Web UI 打不开
+### 可选 WSL Web UI 打不开
 
 检查服务是否运行：
 
